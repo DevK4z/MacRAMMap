@@ -5,8 +5,9 @@
 //  Human-readable formatting for byte values, deltas, and per-second rates.
 //
 //  Values are computed in binary units (1 GB = 1024³ bytes, like Activity
-//  Monitor) and written the Vietnamese way: decimal comma, dot grouping —
-//  "12,7 GB", "1.073.741.824 byte", "62,5%".
+//  Monitor) and written the way of the interface language: in Vietnamese
+//  decimal comma, dot grouping — "12,7 GB", "1.073.741.824 byte", "62,5%";
+//  in English "12.7 GB", "1,073,741,824 bytes".
 //
 
 import Foundation
@@ -53,20 +54,21 @@ enum ByteFormatter {
 
     // MARK: - Number Helpers
 
-    private static let vietnamese = Locale(identifier: "vi_VN")
+    /// Follows the interface language (see AppLanguage).
+    static let locale = AppLanguage.numberLocale
 
     /// A number with a fixed count of decimals, Vietnamese style ("12,7").
     static func number(_ value: Double, decimals: Int) -> String {
         value.formatted(
             .number
                 .precision(.fractionLength(decimals))
-                .locale(vietnamese)
+                .locale(locale)
         )
     }
 
     /// An integer with dot grouping ("1.234.567").
     static func integer<T: BinaryInteger>(_ value: T) -> String {
-        Int64(clamping: value).formatted(.number.locale(vietnamese))
+        Int64(clamping: value).formatted(.number.locale(locale))
     }
 
     // MARK: - Rate Formatting
@@ -75,22 +77,22 @@ enum ByteFormatter {
     static func formatRate(_ perSecond: Double) -> String {
         switch perSecond {
         case 1_000_000...:
-            return "\(number(perSecond / 1_000_000, decimals: 1))M/giây"
+            return String(localized: "\(number(perSecond / 1_000_000, decimals: 1))M/giây")
         case 1_000...:
-            return "\(number(perSecond / 1_000, decimals: 1))K/giây"
+            return String(localized: "\(number(perSecond / 1_000, decimals: 1))K/giây")
         case 1...:
-            return "\(number(perSecond, decimals: 0))/giây"
+            return String(localized: "\(number(perSecond, decimals: 0))/giây")
         case 0.01...:
-            return "\(number(perSecond, decimals: 2))/giây"
+            return String(localized: "\(number(perSecond, decimals: 2))/giây")
         default:
-            return "0/giây"
+            return String(localized: "0/giây")
         }
     }
 
     /// Format a per-second byte rate: "1,2 GB/giây", "340 MB/giây".
     static func formatByteRate(_ bytesPerSecond: Double) -> String {
         let sign = bytesPerSecond < 0 ? "−" : ""
-        return "\(sign)\(formatAdaptive(UInt64(Swift.abs(bytesPerSecond))))/giây"
+        return String(localized: "\(sign)\(formatAdaptive(UInt64(Swift.abs(bytesPerSecond))))/giây")
     }
 
     // MARK: - Percentage
@@ -143,7 +145,7 @@ enum ByteFormatter {
     }
 
     private static func formatExact(_ bytes: UInt64) -> String {
-        "\(integer(bytes)) byte"
+        String(localized: "\(integer(bytes)) byte")
     }
 
     private static func formatCompact(_ bytes: UInt64) -> String {

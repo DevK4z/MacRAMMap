@@ -144,26 +144,26 @@ private struct OverviewSuggestionsCard: View {
 
     private var suggestionsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Gợi ý cho bạn", systemImage: "lightbulb.fill", tint: .yellow)
+            SectionHeader(title: String(localized: "Gợi ý cho bạn"), systemImage: "lightbulb.fill", tint: .yellow)
 
             if viewModel.topApps.isEmpty {
                 CenteredEmptyState(
                     systemImage: "hourglass",
-                    title: "Đang theo dõi các ứng dụng…",
-                    message: "Gợi ý sẽ xuất hiện sau khoảng một phút, khi MacRAMMap đã đo được mức dùng CPU và RAM."
+                    title: String(localized: "Đang theo dõi các ứng dụng…"),
+                    message: String(localized: "Gợi ý sẽ xuất hiện sau khoảng một phút, khi MacRAMMap đã đo được mức dùng CPU và RAM.")
                 )
             } else if viewModel.quitSuggestions.isEmpty && viewModel.leakSuspects.isEmpty && viewModel.cpuHogs.isEmpty {
                 CenteredEmptyState(
                     systemImage: "checkmark.seal.fill",
-                    title: "Không có ứng dụng nào cần tắt lúc này",
-                    message: "MacRAMMap sẽ gợi ý khi có ứng dụng lớn chạy nền lâu không dùng, ứng dụng dùng RAM tăng mãi không giảm, hoặc ứng dụng ngốn CPU liên tục.",
+                    title: String(localized: "Không có ứng dụng nào cần tắt lúc này"),
+                    message: String(localized: "MacRAMMap sẽ gợi ý khi có ứng dụng lớn chạy nền lâu không dùng, ứng dụng dùng RAM tăng mãi không giảm, hoặc ứng dụng ngốn CPU liên tục."),
                     tint: .green
                 )
             } else {
                 ForEach(viewModel.cpuHogs.prefix(2)) { hog in
                     AppRow(
                         app: hog.group,
-                        detail: "Ngốn \(hog.shortReason)",
+                        detail: String(localized: "Ngốn \(hog.shortReason)"),
                         blockReason: viewModel.terminationBlockReason(for: hog.group),
                         onQuit: { viewModel.terminateProcess(hog.group, force: false) }
                     )
@@ -177,7 +177,7 @@ private struct OverviewSuggestionsCard: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: leak.displayName)
                                 .font(.subheadline.weight(.medium))
-                            Text(verbatim: "\(leak.summary). Có thể bị rò rỉ bộ nhớ; khởi động lại sẽ lấy lại phần RAM này.")
+                            Text(verbatim: String(localized: "\(leak.summary). Có thể bị rò rỉ bộ nhớ; khởi động lại sẽ lấy lại phần RAM này."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -199,7 +199,7 @@ private struct OverviewSuggestionsCard: View {
                 if !viewModel.quitSuggestions.isEmpty {
                     let total = viewModel.quitSuggestions.reduce(UInt64(0)) { $0 &+ $1.group.physicalFootprint }
                     HStack {
-                        Text(verbatim: "Thoát các ứng dụng trên sẽ giải phóng khoảng \(ByteFormatter.format(total)).")
+                        Text(verbatim: String(localized: "Thoát các ứng dụng trên sẽ giải phóng khoảng \(ByteFormatter.format(total))."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
@@ -227,19 +227,19 @@ private struct OverviewTopAppsCard: View {
         let maxBytes = apps.first?.physicalFootprint ?? 1
 
         return VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Dùng nhiều RAM nhất", systemImage: "square.stack.3d.up.fill", tint: .blue) {
+            SectionHeader(title: String(localized: "Dùng nhiều RAM nhất"), systemImage: "square.stack.3d.up.fill", tint: .blue) {
                 Button("Xem tất cả") { onShowApps() }
                     .buttonStyle(.link)
                     .font(.caption)
             }
 
             if apps.isEmpty {
-                InlineEmptyState(systemImage: "hourglass", title: "Đang thu thập dữ liệu tiến trình…")
+                InlineEmptyState(systemImage: "hourglass", title: String(localized: "Đang thu thập dữ liệu tiến trình…"))
             } else {
                 ForEach(apps) { app in
                     AppRow(
                         app: app,
-                        detail: app.isGroup ? "\(app.memberCount) tiến trình" : nil,
+                        detail: app.isGroup ? String(localized: "\(app.memberCount) tiến trình") : nil,
                         barFraction: Double(app.physicalFootprint) / Double(max(maxBytes, 1)),
                         blockReason: viewModel.terminationBlockReason(for: app),
                         onQuit: { viewModel.terminateProcess(app, force: false) }
@@ -266,48 +266,48 @@ private struct OverviewStatsGrid: View {
     private func statsGrid(_ s: SystemMemorySnapshot) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
             StatCard(
-                title: "Bộ nhớ ứng dụng",
+                title: String(localized: "Bộ nhớ ứng dụng"),
                 value: ByteFormatter.format(s.appMemoryBytes),
                 caption: "\(ByteFormatter.formatPercent(part: s.appMemoryBytes, whole: s.totalPhysicalMemory)) RAM",
                 color: MemoryColors.appMemory,
-                help: "RAM mà các ứng dụng đang mở cấp phát. Thoát ứng dụng là cách duy nhất để giảm phần này."
+                help: String(localized: "RAM mà các ứng dụng đang mở cấp phát. Thoát ứng dụng là cách duy nhất để giảm phần này.")
             )
             StatCard(
-                title: "Bộ nhớ đệm tệp",
+                title: String(localized: "Bộ nhớ đệm tệp"),
                 value: ByteFormatter.format(s.cachedFilesBytes),
-                caption: "macOS tự giải phóng khi cần",
+                caption: String(localized: "macOS tự giải phóng khi cần"),
                 color: MemoryColors.fileCache,
-                help: "Tệp vừa dùng được giữ trong RAM để mở lại nhanh hơn. Phần này không làm máy chậm."
+                help: String(localized: "Tệp vừa dùng được giữ trong RAM để mở lại nhanh hơn. Phần này không làm máy chậm.")
             )
             StatCard(
-                title: "Cố định (wired)",
+                title: String(localized: "Cố định (wired)"),
                 value: ByteFormatter.format(s.wiredBytes),
-                caption: "Nhân hệ thống và driver",
+                caption: String(localized: "Nhân hệ thống và driver"),
                 color: MemoryColors.wired,
-                help: "Bộ nhớ hệ thống bắt buộc phải nằm trong RAM, không thể nén hay giải phóng."
+                help: String(localized: "Bộ nhớ hệ thống bắt buộc phải nằm trong RAM, không thể nén hay giải phóng.")
             )
             StatCard(
-                title: "Đã nén",
+                title: String(localized: "Đã nén"),
                 value: ByteFormatter.format(s.compressorBytes),
                 caption: s.compressionRatio > 0
-                    ? "Gốc \(ByteFormatter.format(s.totalUncompressedInCompressor)) · nén \(ByteFormatter.number(s.compressionRatio, decimals: 1))×"
-                    : "Không có dữ liệu nén",
+                    ? String(localized: "Gốc \(ByteFormatter.format(s.totalUncompressedInCompressor)) · nén \(ByteFormatter.number(s.compressionRatio, decimals: 1))×")
+                    : String(localized: "Không có dữ liệu nén"),
                 color: MemoryColors.compressed,
-                help: "Khi RAM bắt đầu chật, macOS nén dữ liệu ít dùng lại thay vì ghi ra ổ đĩa."
+                help: String(localized: "Khi RAM bắt đầu chật, macOS nén dữ liệu ít dùng lại thay vì ghi ra ổ đĩa.")
             )
             StatCard(
                 title: "Swap",
                 value: ByteFormatter.format(s.swapUsed),
-                caption: s.swapTotal > 0 ? "Trên ổ đĩa · tổng \(ByteFormatter.format(s.swapTotal))" : "Chưa dùng",
+                caption: s.swapTotal > 0 ? String(localized: "Trên ổ đĩa · tổng \(ByteFormatter.format(s.swapTotal))") : String(localized: "Chưa dùng"),
                 color: MemoryColors.swap,
-                help: "Dữ liệu bị chuyển từ RAM ra ổ đĩa. Swap tăng nhanh nghĩa là máy đang thiếu RAM."
+                help: String(localized: "Dữ liệu bị chuyển từ RAM ra ổ đĩa. Swap tăng nhanh nghĩa là máy đang thiếu RAM.")
             )
             StatCard(
-                title: "Trống",
+                title: String(localized: "Trống"),
                 value: ByteFormatter.format(s.freeBytes),
-                caption: "Khả dụng: \(ByteFormatter.format(s.reclaimableBytes)) (gồm bộ nhớ đệm)",
+                caption: String(localized: "Khả dụng: \(ByteFormatter.format(s.reclaimableBytes)) (gồm bộ nhớ đệm)"),
                 color: MemoryColors.free,
-                help: "RAM chưa dùng tới. Trống ít là bình thường trên Mac: macOS dùng RAM rảnh làm bộ nhớ đệm. Khả dụng = Trống + bộ nhớ đệm macOS bỏ được ngay, tức phần ứng dụng nhận được mà không phải nén hay swap."
+                help: String(localized: "RAM chưa dùng tới. Trống ít là bình thường trên Mac: macOS dùng RAM rảnh làm bộ nhớ đệm. Khả dụng = Trống + bộ nhớ đệm macOS bỏ được ngay, tức phần ứng dụng nhận được mà không phải nén hay swap.")
             )
         }
     }
@@ -337,8 +337,8 @@ private struct OverviewTechnicalCard: View {
             }
         } label: {
             SectionHeader(
-                title: "Chi tiết kỹ thuật",
-                subtitle: "Bộ nhớ theo mục đích dùng và theo trạng thái trang của nhân XNU",
+                title: String(localized: "Chi tiết kỹ thuật"),
+                subtitle: String(localized: "Bộ nhớ theo mục đích dùng và theo trạng thái trang của nhân XNU"),
                 systemImage: "cpu",
                 tint: .secondary
             )
@@ -355,9 +355,9 @@ private struct OverviewTechnicalCard: View {
             Chart(slices) { slice in
                 BarMark(
                     x: .value("GB", Double(slice.bytes) / 1_073_741_824.0),
-                    y: .value("Nhóm", "RAM")
+                    y: .value(String(localized: "Nhóm"), "RAM")
                 )
-                .foregroundStyle(by: .value("Trạng thái", slice.name))
+                .foregroundStyle(by: .value(String(localized: "Trạng thái"), slice.name))
             }
             .chartForegroundStyleScale(domain: slices.map(\.name), range: slices.map(\.color))
             .chartXScale(domain: 0...max(1.0, Double(total) / 1_073_741_824.0))
@@ -374,21 +374,21 @@ private struct OverviewTechnicalCard: View {
         let total = s.totalPhysicalMemory
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 16) {
-                MemoryBreakdownTable(title: "Theo mục đích dùng", slices: byUsage, total: total)
-                MemoryBreakdownTable(title: "Theo trạng thái trang", slices: byState, total: total)
+                MemoryBreakdownTable(title: String(localized: "Theo mục đích dùng"), slices: byUsage, total: total)
+                MemoryBreakdownTable(title: String(localized: "Theo trạng thái trang"), slices: byState, total: total)
             }
             VStack(alignment: .leading, spacing: 16) {
-                MemoryBreakdownTable(title: "Theo mục đích dùng", slices: byUsage, total: total)
-                MemoryBreakdownTable(title: "Theo trạng thái trang", slices: byState, total: total)
+                MemoryBreakdownTable(title: String(localized: "Theo mục đích dùng"), slices: byUsage, total: total)
+                MemoryBreakdownTable(title: String(localized: "Theo trạng thái trang"), slices: byState, total: total)
             }
         }
     }
 
     private func notes(_ s: SystemMemorySnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: "Hai bảng chia cùng một lượng RAM theo hai cách: Ứng dụng + Có thể huỷ + Bộ nhớ đệm tệp = Đang hoạt động + Không hoạt động + Đọc trước = \(ByteFormatter.format(s.internalBytes &+ s.externalBytes)). macOS không cho biết hai cách chia chồng lên nhau thế nào (ví dụ bao nhiêu bộ nhớ đệm đang không hoạt động), nên không có bảng chéo.")
-            Text(verbatim: "Swap (đang dùng \(ByteFormatter.format(s.swapUsed))) nằm trên ổ đĩa, không chiếm RAM nên không có trong bảng. Rê chuột lên tên nhóm để xem giải thích, lên số để xem chính xác từng byte.")
-            Text(verbatim: "\(viewModel.machineModel) · \(viewModel.activeCPUs) nhân CPU · trang bộ nhớ \(ByteFormatter.format(viewModel.pageSize))")
+            Text(verbatim: String(localized: "Hai bảng chia cùng một lượng RAM theo hai cách: Ứng dụng + Có thể huỷ + Bộ nhớ đệm tệp = Đang hoạt động + Không hoạt động + Đọc trước = \(ByteFormatter.format(s.internalBytes &+ s.externalBytes)). macOS không cho biết hai cách chia chồng lên nhau thế nào (ví dụ bao nhiêu bộ nhớ đệm đang không hoạt động), nên không có bảng chéo."))
+            Text(verbatim: String(localized: "Swap (đang dùng \(ByteFormatter.format(s.swapUsed))) nằm trên ổ đĩa, không chiếm RAM nên không có trong bảng. Rê chuột lên tên nhóm để xem giải thích, lên số để xem chính xác từng byte."))
+            Text(verbatim: String(localized: "\(viewModel.machineModel) · \(viewModel.activeCPUs) nhân CPU · trang bộ nhớ \(ByteFormatter.format(viewModel.pageSize))"))
                 .foregroundStyle(.tertiary)
                 .padding(.top, 4)
         }
@@ -514,8 +514,8 @@ struct MemoryBreakdownTable: View {
                     row(name: slice.name, bytes: slice.bytes, color: slice.color, help: slice.detail, isTotal: false)
                     Divider().opacity(0.4)
                 }
-                row(name: "Tổng RAM vật lý", bytes: total, color: nil,
-                    help: "Toàn bộ RAM gắn trong máy.", isTotal: true)
+                row(name: String(localized: "Tổng RAM vật lý"), bytes: total, color: nil,
+                    help: String(localized: "Toàn bộ RAM gắn trong máy."), isTotal: true)
             }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))

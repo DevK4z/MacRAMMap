@@ -136,15 +136,15 @@ enum MemoryComposition {
     /// total RAM: what the kernel does not count is the reserved part.
     static func slices(for s: SystemMemorySnapshot) -> [MemorySlice] {
         var slices = [
-            MemorySlice(id: "app", name: "Ứng dụng", detail: "Bộ nhớ các ứng dụng đang mở. Chỉ giảm khi thoát ứng dụng.",
+            MemorySlice(id: "app", name: String(localized: "Ứng dụng"), detail: String(localized: "Bộ nhớ các ứng dụng đang mở. Chỉ giảm khi thoát ứng dụng."),
                         bytes: s.appMemoryBytes, color: MemoryColors.appMemory),
-            MemorySlice(id: "wired", name: "Cố định", detail: "Nhân hệ thống và driver dùng. Không thể giải phóng.",
+            MemorySlice(id: "wired", name: String(localized: "Cố định"), detail: String(localized: "Nhân hệ thống và driver dùng. Không thể giải phóng."),
                         bytes: s.wiredBytes, color: MemoryColors.wired),
-            MemorySlice(id: "compressed", name: "Đã nén", detail: "Dữ liệu macOS nén lại để tiết kiệm RAM.",
+            MemorySlice(id: "compressed", name: String(localized: "Đã nén"), detail: String(localized: "Dữ liệu macOS nén lại để tiết kiệm RAM."),
                         bytes: s.compressorBytes, color: MemoryColors.compressed),
-            MemorySlice(id: "cache", name: "Bộ nhớ đệm", detail: "Tệp được giữ sẵn để mở nhanh. macOS tự giải phóng khi cần.",
+            MemorySlice(id: "cache", name: String(localized: "Bộ nhớ đệm"), detail: String(localized: "Tệp được giữ sẵn để mở nhanh. macOS tự giải phóng khi cần."),
                         bytes: s.cachedFilesBytes, color: MemoryColors.fileCache),
-            MemorySlice(id: "free", name: "Trống", detail: "Chưa dùng tới.",
+            MemorySlice(id: "free", name: String(localized: "Trống"), detail: String(localized: "Chưa dùng tới."),
                         bytes: s.freeBytes, color: MemoryColors.free),
         ]
         MemoryBreakdown.appendReserved(to: &slices, total: s.totalPhysicalMemory)
@@ -164,23 +164,23 @@ enum MemoryBreakdown {
     /// covers the same pages as Đang hoạt động + Không hoạt động + Đọc trước.
     static func byUsage(_ s: SystemMemorySnapshot) -> [MemorySlice] {
         var slices = [
-            MemorySlice(id: "app", name: "Ứng dụng",
-                        detail: "Dữ liệu ứng dụng tự cấp phát (trang ẩn danh), trừ phần có thể huỷ. Giống \"Bộ nhớ ứng dụng\" của Activity Monitor.",
+            MemorySlice(id: "app", name: String(localized: "Ứng dụng"),
+                        detail: String(localized: "Dữ liệu ứng dụng tự cấp phát (trang ẩn danh), trừ phần có thể huỷ. Giống \"Bộ nhớ ứng dụng\" của Activity Monitor."),
                         bytes: s.appMemoryBytes, color: MemoryColors.appMemory),
-            MemorySlice(id: "purgeable", name: "Có thể huỷ",
-                        detail: "Vùng ứng dụng đánh dấu purgeable. macOS bỏ đi ngay khi cần RAM, không phải ghi ra ổ đĩa.",
+            MemorySlice(id: "purgeable", name: String(localized: "Có thể huỷ"),
+                        detail: String(localized: "Vùng ứng dụng đánh dấu purgeable. macOS bỏ đi ngay khi cần RAM, không phải ghi ra ổ đĩa."),
                         bytes: s.purgeableBytes, color: MemoryColors.purgeable.opacity(0.55)),
-            MemorySlice(id: "file", name: "Bộ nhớ đệm tệp",
-                        detail: "Nội dung tệp giữ trong RAM (trang file-backed), kể cả trang đọc trước. macOS bỏ đi ngay khi cần RAM.",
+            MemorySlice(id: "file", name: String(localized: "Bộ nhớ đệm tệp"),
+                        detail: String(localized: "Nội dung tệp giữ trong RAM (trang file-backed), kể cả trang đọc trước. macOS bỏ đi ngay khi cần RAM."),
                         bytes: s.externalBytes, color: MemoryColors.fileCache),
-            MemorySlice(id: "wired", name: "Cố định",
-                        detail: "Nhân hệ thống và driver giữ cố định trong RAM. Không nén, không swap được.",
+            MemorySlice(id: "wired", name: String(localized: "Cố định"),
+                        detail: String(localized: "Nhân hệ thống và driver giữ cố định trong RAM. Không nén, không swap được."),
                         bytes: s.wiredBytes, color: MemoryColors.wired),
-            MemorySlice(id: "compressed", name: "Đã nén",
-                        detail: "RAM bộ nén đang dùng để chứa dữ liệu đã nén.",
+            MemorySlice(id: "compressed", name: String(localized: "Đã nén"),
+                        detail: String(localized: "RAM bộ nén đang dùng để chứa dữ liệu đã nén."),
                         bytes: s.compressorBytes, color: MemoryColors.compressed),
-            MemorySlice(id: "free", name: "Trống",
-                        detail: "Trang chưa dùng, cấp được ngay.",
+            MemorySlice(id: "free", name: String(localized: "Trống"),
+                        detail: String(localized: "Trang chưa dùng, cấp được ngay."),
                         bytes: s.freeBytes, color: MemoryColors.free),
         ]
         appendReserved(to: &slices, total: s.totalPhysicalMemory)
@@ -190,23 +190,23 @@ enum MemoryBreakdown {
     /// By page state, as the kernel's page queues count it.
     static func byState(_ s: SystemMemorySnapshot) -> [MemorySlice] {
         var slices = [
-            MemorySlice(id: "active", name: "Đang hoạt động",
-                        detail: "Trang vừa được dùng gần đây.",
+            MemorySlice(id: "active", name: String(localized: "Đang hoạt động"),
+                        detail: String(localized: "Trang vừa được dùng gần đây."),
                         bytes: s.activeBytes, color: MemoryColors.active),
-            MemorySlice(id: "inactive", name: "Không hoạt động",
-                        detail: "Trang lâu chưa dùng. Nếu là bộ nhớ đệm tệp, macOS bỏ đi ngay khi cần; nếu là dữ liệu ứng dụng, macOS nén hoặc swap.",
+            MemorySlice(id: "inactive", name: String(localized: "Không hoạt động"),
+                        detail: String(localized: "Trang lâu chưa dùng. Nếu là bộ nhớ đệm tệp, macOS bỏ đi ngay khi cần; nếu là dữ liệu ứng dụng, macOS nén hoặc swap."),
                         bytes: s.inactiveBytes, color: MemoryColors.inactive),
-            MemorySlice(id: "speculative", name: "Đọc trước",
-                        detail: "Trang tệp macOS đọc sẵn nhưng chưa ai dùng tới. Bị bỏ đi đầu tiên khi cần RAM.",
+            MemorySlice(id: "speculative", name: String(localized: "Đọc trước"),
+                        detail: String(localized: "Trang tệp macOS đọc sẵn nhưng chưa ai dùng tới. Bị bỏ đi đầu tiên khi cần RAM."),
                         bytes: s.speculativeBytes, color: MemoryColors.speculative),
-            MemorySlice(id: "wired", name: "Cố định",
-                        detail: "Nhân hệ thống và driver giữ cố định trong RAM. Không nén, không swap được.",
+            MemorySlice(id: "wired", name: String(localized: "Cố định"),
+                        detail: String(localized: "Nhân hệ thống và driver giữ cố định trong RAM. Không nén, không swap được."),
                         bytes: s.wiredBytes, color: MemoryColors.wired),
-            MemorySlice(id: "compressed", name: "Đã nén",
-                        detail: "RAM bộ nén đang dùng để chứa dữ liệu đã nén.",
+            MemorySlice(id: "compressed", name: String(localized: "Đã nén"),
+                        detail: String(localized: "RAM bộ nén đang dùng để chứa dữ liệu đã nén."),
                         bytes: s.compressorBytes, color: MemoryColors.compressed),
-            MemorySlice(id: "free", name: "Trống",
-                        detail: "Trang chưa dùng, cấp được ngay.",
+            MemorySlice(id: "free", name: String(localized: "Trống"),
+                        detail: String(localized: "Trang chưa dùng, cấp được ngay."),
                         bytes: s.freeBytes, color: MemoryColors.free),
         ]
         appendReserved(to: &slices, total: s.totalPhysicalMemory)
@@ -222,8 +222,8 @@ enum MemoryBreakdown {
         let counted = slices.reduce(UInt64(0)) { $0 &+ $1.bytes }
         guard total > counted else { return }
         slices.append(MemorySlice(
-            id: "reserved", name: "Giữ riêng",
-            detail: "Firmware và phần cứng giữ riêng từ lúc khởi động. macOS không dùng được phần này.",
+            id: "reserved", name: String(localized: "Giữ riêng"),
+            detail: String(localized: "Firmware và phần cứng giữ riêng từ lúc khởi động. macOS không dùng được phần này."),
             bytes: total - counted, color: reservedColor))
     }
 }
@@ -294,7 +294,7 @@ enum AppIconCache {
     /// Symbol for background processes (daemons, CLI tools, agents), drawn
     /// faint so that real apps stand out. Template image: tint it.
     static let backgroundProcessSymbol: NSImage = {
-        let image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Tiến trình nền")?
+        let image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: String(localized: "Tiến trình nền"))?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .regular)) ?? NSImage()
         image.isTemplate = true
         return image
@@ -304,6 +304,11 @@ enum AppIconCache {
     /// part of an .app.
     static func icon(for process: ProcessMemoryInfo, size: CGFloat) -> NSImage? {
         guard let path = process.appBundlePath else { return nil }
+        return icon(forPath: path, size: size)
+    }
+
+    /// The icon of the file or .app at `path`, drawn at `size` points.
+    static func icon(forPath path: String, size: CGFloat) -> NSImage? {
         let key = "\(Int(size.rounded())) \(path)"
         if let cached = cache[key] { return cached }
         // Apps come and go over days of uptime; a few KB each, but bounded.
@@ -371,11 +376,9 @@ struct AppIconView: View {
 // MARK: - Formatting Helpers
 
 enum DisplayFormat {
-    private static let vietnamese = Locale(identifier: "vi_VN")
-
-    /// "14:05:09"
+    /// "14:05:09" (Vietnamese) or "2:05:09 PM" (English).
     static func time(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(vietnamese))
+        date.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(AppLanguage.numberLocale))
     }
 }
 

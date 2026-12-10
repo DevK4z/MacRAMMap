@@ -1,0 +1,4 @@
+/* English bundle strings for MacRAMMap */
+"CFBundleDisplayName" = "MacRAMMap";
+"CFBundleName" = "MacRAMMap";
+"NSHumanReadableCopyright" = "Copyright © 2026 DevK4z. MIT License.";

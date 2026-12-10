@@ -33,7 +33,15 @@ struct ProcessesTab: View {
                         blockReason: { viewModel.terminationBlockReason(for: $0) },
                         onTerminate: { proc, force in viewModel.terminateProcess(proc, force: force) },
                         restartBlockReason: { viewModel.restartBlockReason(for: $0) },
-                        onRestart: { viewModel.restartApp($0) }
+                        onRestart: { viewModel.restartApp($0) },
+                        ignoreTarget: { row in
+                            guard viewModel.ignoreKey(for: row) != nil else { return nil }
+                            let app = viewModel.appRow(containing: row.pid) ?? row
+                            return (IgnoreListStore.name(for: app), viewModel.isIgnored(row))
+                        },
+                        onToggleIgnore: { row in
+                            if viewModel.isIgnored(row) { viewModel.unignore(row) } else { viewModel.ignore(row) }
+                        }
                     )
                     if filtered.isEmpty {
                         emptyState
@@ -52,7 +60,10 @@ struct ProcessesTab: View {
                         onTerminate: { force in viewModel.terminateProcess(selected, force: force) },
                         isRestarting: viewModel.restartingPIDs.contains(selected.pid),
                         onRestart: viewModel.restartBlockReason(for: selected) == nil
-                            ? { viewModel.restartApp(selected) } : nil
+                            ? { viewModel.restartApp(selected) } : nil,
+                        children: viewModel.groupByApp ? viewModel.memberProcesses(of: selected) : [],
+                        childBlockReason: { viewModel.terminationBlockReason(for: $0) },
+                        onTerminateChild: { viewModel.terminateProcess($0, force: false) }
                     )
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
@@ -83,7 +94,7 @@ struct ProcessesTab: View {
 
             if viewModel.unreadableProcessCount > 0 {
                 Label {
-                    Text(verbatim: "Không gồm \(viewModel.unreadableProcessCount) tiến trình hệ thống")
+                    Text(verbatim: String(localized: "Không gồm \(viewModel.unreadableProcessCount) tiến trình hệ thống"))
                 } icon: {
                     Image(systemName: "lock.shield")
                 }
@@ -92,7 +103,7 @@ struct ProcessesTab: View {
                 .help("macOS không cho ứng dụng thường đọc RAM của tiến trình hệ thống (root, WindowServer…), và bạn cũng không thể thoát chúng. Phần RAM đó vẫn được tính trong Tổng quan.")
             }
 
-            Text(verbatim: "\(filtered.count) \(viewModel.groupByApp ? "mục" : "tiến trình") · tổng \(ByteFormatter.format(totalFootprint))")
+            Text(verbatim: String(localized: "\(filtered.count) \(viewModel.groupByApp ? String(localized: "mục") : String(localized: "tiến trình")) · tổng \(ByteFormatter.format(totalFootprint))"))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .help("Tổng có thể lớn hơn RAM đã dùng một chút vì một số vùng nhớ được nhiều tiến trình dùng chung.")
@@ -109,7 +120,7 @@ struct ProcessesTab: View {
                 let total = viewModel.quitSuggestions.reduce(UInt64(0)) { $0 &+ $1.group.physicalFootprint }
                 HStack {
                     Label {
-                        Text(verbatim: "Thoát các ứng dụng đang không dùng này sẽ giải phóng khoảng \(ByteFormatter.format(total))")
+                        Text(verbatim: String(localized: "Thoát các ứng dụng đang không dùng này sẽ giải phóng khoảng \(ByteFormatter.format(total))"))
                             .font(.caption.weight(.semibold))
                     } icon: {
                         Image(systemName: "lightbulb.fill")
@@ -128,18 +139,22 @@ struct ProcessesTab: View {
                 }
             }
             ForEach(viewModel.cpuHogs.prefix(3)) { hog in
-                Label {
-                    Text(verbatim: "\(hog.group.displayName): \(hog.summary). Máy sẽ nóng và hao pin; thoát nếu bạn không cần nó chạy.")
-                        .font(.caption)
-                } icon: {
-                    Image(systemName: "flame.fill")
-                        .foregroundStyle(.orange)
+                HStack {
+                    Label {
+                        Text(verbatim: String(localized: "\(hog.group.displayName): \(hog.summary). Máy sẽ nóng và hao pin; thoát nếu bạn không cần nó chạy."))
+                            .font(.caption)
+                    } icon: {
+                        Image(systemName: "flame.fill")
+                            .foregroundStyle(.orange)
+                    }
+                    Spacer(minLength: 8)
+                    IgnoreAppButton(viewModel: viewModel, row: hog.group)
                 }
             }
             ForEach(viewModel.leakSuspects.prefix(3)) { leak in
                 HStack {
                     Label {
-                        Text(verbatim: "\(leak.displayName): \(leak.summary) và vẫn đang tăng. Có thể bị rò rỉ bộ nhớ, khởi động lại sẽ lấy lại phần RAM này.")
+                        Text(verbatim: String(localized: "\(leak.displayName): \(leak.summary) và vẫn đang tăng. Có thể bị rò rỉ bộ nhớ, khởi động lại sẽ lấy lại phần RAM này."))
                             .font(.caption)
                     } icon: {
                         Image(systemName: "chart.line.uptrend.xyaxis")
@@ -147,6 +162,9 @@ struct ProcessesTab: View {
                     }
                     Spacer(minLength: 8)
                     RestartAppButton(viewModel: viewModel, pid: leak.pid)
+                    if let app = viewModel.appRow(containing: leak.pid) {
+                        IgnoreAppButton(viewModel: viewModel, row: app)
+                    }
                 }
             }
         }
@@ -172,6 +190,7 @@ struct ProcessesTab: View {
             }
             .controlSize(.small)
             .help("Thoát \(app.displayName) bình thường. Ứng dụng có thể hỏi lưu tệp trước.")
+            IgnoreAppButton(viewModel: viewModel, row: app)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -195,7 +214,7 @@ struct ProcessesTab: View {
             ContentUnavailableView(
                 "Không có kết quả",
                 systemImage: "magnifyingglass",
-                description: Text(verbatim: "Không tìm thấy “\(viewModel.processSearchText)”. Thử tên khác hoặc số PID.")
+                description: Text(verbatim: String(localized: "Không tìm thấy “\(viewModel.processSearchText)”. Thử tên khác hoặc số PID."))
             )
         }
     }

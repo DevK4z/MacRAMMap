@@ -274,3 +274,83 @@ struct HistoryBin: Identifiable, Sendable {
         return result
     }
 }
+
+// MARK: - Range
+
+/// How far back the history card on Hiệu năng looks (1, 6 or 24 hours).
+enum HistoryRange: String, CaseIterable, Identifiable, Sendable {
+    case oneHour = "1h"
+    case sixHours = "6h"
+    case day = "24h"
+
+    static let defaultsKey = "historyRange"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .oneHour:  String(localized: "1 giờ")
+        case .sixHours: String(localized: "6 giờ")
+        case .day:      String(localized: "24 giờ")
+        }
+    }
+
+    var duration: TimeInterval {
+        switch self {
+        case .oneHour:  3_600
+        case .sixHours: 6 * 3_600
+        case .day:      24 * 3_600
+        }
+    }
+
+    /// Chart slot: 60–144 points whatever the range.
+    var slot: TimeInterval {
+        switch self {
+        case .oneHour:  60
+        case .sixHours: 5 * 60
+        case .day:      10 * 60
+        }
+    }
+
+    var slotTitle: String {
+        switch self {
+        case .oneHour:  String(localized: "1 phút")
+        case .sixHours: String(localized: "5 phút")
+        case .day:      String(localized: "10 phút")
+        }
+    }
+
+    /// Spacing of the time-axis labels.
+    var axisStep: TimeInterval {
+        switch self {
+        case .oneHour:  15 * 60
+        case .sixHours: 3_600
+        case .day:      3 * 3_600
+        }
+    }
+
+    /// The samples within the range, ending at `now`.
+    func samples(_ all: [HistorySample], endingAt now: Date) -> [HistorySample] {
+        let start = now.addingTimeInterval(-duration)
+        guard let first = all.firstIndex(where: { $0.time >= start }) else { return [] }
+        return Array(all[first...])
+    }
+
+    /// Axis marks on the local clock (:00, :15 … or every hour / 3 hours),
+    /// leaving out marks so close to either end that their label would be
+    /// cut in half.
+    func axisMarks(in domain: ClosedRange<Date>, timeZone: TimeZone = .current) -> [Date] {
+        let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
+        guard span > 0 else { return [] }
+        let offset = Double(timeZone.secondsFromGMT(for: domain.upperBound))
+        let first = domain.lowerBound.timeIntervalSince1970 + offset + span * 0.02
+        let last = domain.upperBound.timeIntervalSince1970 + offset - span * 0.03
+        var marks: [Date] = []
+        var t = (first / axisStep).rounded(.up) * axisStep
+        while t <= last {
+            marks.append(Date(timeIntervalSince1970: t - offset))
+            t += axisStep
+        }
+        return marks
+    }
+}

@@ -20,6 +20,9 @@
 //
 
 import Foundation
+#if SWIFT_PACKAGE
+import MachHelpers   // the app gets these through its bridging header
+#endif
 import Darwin
 
 enum ProcessMemoryCollector {
@@ -273,10 +276,17 @@ enum ProcessMemoryCollector {
         return info
     }()
 
-    private static func machTicksToNanos(_ ticks: UInt64) -> UInt64 {
+    /// ticks × numer / denom with a 128-bit intermediate: on Apple silicon
+    /// numer/denom is 125/3, so a plain 64-bit multiply wraps for large
+    /// CPU times (long-running processes, high uptime).
+    static func machTicksToNanos(_ ticks: UInt64) -> UInt64 {
         let tb = timebase
-        guard tb.denom != 0 else { return ticks }
-        return ticks.multipliedReportingOverflow(by: UInt64(tb.numer)).partialValue / UInt64(tb.denom)
+        guard tb.denom != 0, tb.numer != tb.denom else { return ticks }
+        let denom = UInt64(tb.denom)
+        let product = ticks.multipliedFullWidth(by: UInt64(tb.numer))
+        // The quotient fits in 64 bits only if high < denom.
+        guard product.high < denom else { return .max }
+        return denom.dividingFullWidth(product).quotient
     }
 
     /// Full executable path of a process (proc_pidpath), or nil.
@@ -357,20 +367,35 @@ enum ProcessMemoryCollector {
         return shortName.isEmpty ? "PID \(info.pbi_pid)" : shortName
     }
 
-    /// Resolve a numeric UID to a username.
-    ///
-    /// Uses `getpwuid` (not thread-safe, but acceptable here since process
-    /// collection runs on a single background thread). Falls back to the
-    /// numeric UID string.
-    private static func lookupUserName(uid: uid_t) -> String {
-        guard let pw = getpwuid(uid) else {
-            // Well-known system UIDs
-            switch uid {
-            case 0:    return "root"
-            case 65534: return "nobody"
-            default:   return "\(uid)"
+    /// Resolve a numeric UID to a username with the thread-safe
+    /// `getpwuid_r` (the result lives in our own buffer, not in a static one
+    /// another thread could overwrite). Falls back to the numeric UID string.
+    static func lookupUserName(uid: uid_t) -> String {
+        let suggested = sysconf(Int32(_SC_GETPW_R_SIZE_MAX))
+        var capacity = suggested > 0 ? suggested : 1024
+        while capacity <= 1 << 20 {
+            var entry = passwd()
+            var result: UnsafeMutablePointer<passwd>?
+            let name: String?? = withUnsafeTemporaryAllocation(of: CChar.self, capacity: capacity) { buffer in
+                let status = getpwuid_r(uid, &entry, buffer.baseAddress, buffer.count, &result)
+                if status == ERANGE { return nil }   // buffer too small: try a bigger one
+                guard status == 0, result != nil, let cName = entry.pw_name else { return .some(nil) }
+                return .some(String(cString: cName))
+            }
+            switch name {
+            case .some(.some(let user)): return user
+            case .some(.none): return fallbackUserName(uid: uid)
+            case .none: capacity *= 2
             }
         }
-        return String(cString: pw.pointee.pw_name)
+        return fallbackUserName(uid: uid)
+    }
+
+    private static func fallbackUserName(uid: uid_t) -> String {
+        switch uid {
+        case 0:     return "root"
+        case 65534: return "nobody"
+        default:    return "\(uid)"
+        }
     }
 }

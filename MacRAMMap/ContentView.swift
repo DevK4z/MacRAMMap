@@ -18,10 +18,10 @@ struct ContentView: View {
 
         var title: String {
             switch self {
-            case .overview: "Tổng quan"
-            case .apps:     "Ứng dụng"
-            case .performance: "Hiệu năng"
-            case .pressure: "Áp lực bộ nhớ"
+            case .overview: String(localized: "Tổng quan")
+            case .apps:     String(localized: "Ứng dụng")
+            case .performance: String(localized: "Hiệu năng")
+            case .pressure: String(localized: "Áp lực bộ nhớ")
             }
         }
 
@@ -124,6 +124,13 @@ struct ContentView: View {
         } message: { _ in
             Text(verbatim: MemoryCleanAction.notNeededWarning)
         }
+        .sheet(item: $viewModel.snapshotComparison) { comparison in
+            SnapshotDiffView(
+                comparison: comparison,
+                onCompareWithFile: { viewModel.compareWithAnotherFile() },
+                onClose: { viewModel.snapshotComparison = nil }
+            )
+        }
     }
 
     // MARK: - Detail
@@ -156,7 +163,7 @@ struct ContentView: View {
                 .pickerStyle(.inline)
             } label: {
                 Label(
-                    viewModel.pollingInterval == .manual ? "Tự làm mới: tắt" : "Tự làm mới: \(viewModel.pollingInterval.title)",
+                    viewModel.pollingInterval == .manual ? String(localized: "Tự làm mới: tắt") : String(localized: "Tự làm mới: \(viewModel.pollingInterval.title)"),
                     systemImage: viewModel.pollingInterval == .manual ? "timer" : "dot.radiowaves.left.and.right"
                 )
             }
@@ -174,13 +181,35 @@ struct ContentView: View {
                     if action == .cleanAll { Divider() }
                 }
             } label: {
-                Label(viewModel.isCleaning ? "Đang dọn…" : "Dọn RAM", systemImage: "sparkles")
+                Label(viewModel.isCleaning ? String(localized: "Đang dọn…") : String(localized: "Dọn RAM"), systemImage: "sparkles")
             } primaryAction: {
                 viewModel.requestClean(.cleanAll)
             }
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.isCleaning)
             .help("Dọn bộ nhớ đệm. Bấm mũi tên để xem các tuỳ chọn khác.")
+
+            Menu {
+                Button {
+                    viewModel.saveSnapshot()
+                } label: {
+                    Label("Lưu snapshot…", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    viewModel.openSnapshotForComparison()
+                } label: {
+                    Label("Mở & so sánh snapshot…", systemImage: "arrow.left.arrow.right")
+                }
+                Divider()
+                Button {
+                    viewModel.exportProcessesCSV()
+                } label: {
+                    Label("Xuất danh sách tiến trình (CSV)…", systemImage: "tablecells")
+                }
+            } label: {
+                Label("Snapshot", systemImage: "camera.viewfinder")
+            }
+            .help("Lưu lại bộ nhớ lúc này để so sánh về sau, hoặc xuất danh sách tiến trình")
 
             Button {
                 viewModel.refreshAll(forceProcesses: screen == .apps || screen == .performance)
@@ -199,9 +228,9 @@ struct ContentView: View {
                 .font(.title3)
                 .foregroundStyle(.green)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: "\(result.action.title) xong sau \(ByteFormatter.number(result.duration, decimals: 1)) giây")
+                Text(verbatim: String(localized: "\(result.action.title) xong sau \(ByteFormatter.number(result.duration, decimals: 1)) giây"))
                     .font(.callout.weight(.semibold))
-                Text(verbatim: "RAM trống \(ByteFormatter.formatDelta(result.freeGainBytes)) · bộ nhớ đệm \(ByteFormatter.formatDelta(-result.fileCacheFreedBytes)) · không hoạt động \(ByteFormatter.formatDelta(-result.inactiveFreedBytes)). macOS sẽ nạp lại bộ nhớ đệm sau vài giây, đó là bình thường.")
+                Text(verbatim: String(localized: "RAM trống \(ByteFormatter.formatDelta(result.freeGainBytes)) · bộ nhớ đệm \(ByteFormatter.formatDelta(-result.fileCacheFreedBytes)) · không hoạt động \(ByteFormatter.formatDelta(-result.inactiveFreedBytes)). macOS sẽ nạp lại bộ nhớ đệm sau vài giây, đó là bình thường."))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     // Wraps by itself; no vertical fixedSize (see the detail
@@ -309,7 +338,7 @@ private struct StatusBarView: View {
                 .foregroundStyle(viewModel.lastError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                 .lineLimit(1)
             Spacer()
-            Text(verbatim: "Cập nhật lúc \(DisplayFormat.time(viewModel.lastRefresh))")
+            Text(verbatim: String(localized: "Cập nhật lúc \(DisplayFormat.time(viewModel.lastRefresh))"))
                 .foregroundStyle(.tertiary)
                 .monospacedDigit()
         }

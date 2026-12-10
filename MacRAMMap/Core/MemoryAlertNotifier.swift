@@ -90,12 +90,12 @@ enum AlertKind: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .pressure: "RAM sắp hết"
-        case .swap:     "Swap tăng nhanh"
-        case .leak:     "Ứng dụng dùng RAM tăng mãi"
-        case .cpu:      "Ứng dụng ngốn CPU"
-        case .disk:     "Ổ đĩa khởi động sắp đầy"
-        case .appLimit: "Ứng dụng vượt ngưỡng RAM"
+        case .pressure: String(localized: "RAM sắp hết")
+        case .swap:     String(localized: "Swap tăng nhanh")
+        case .leak:     String(localized: "Ứng dụng dùng RAM tăng mãi")
+        case .cpu:      String(localized: "Ứng dụng ngốn CPU")
+        case .disk:     String(localized: "Ổ đĩa khởi động sắp đầy")
+        case .appLimit: String(localized: "Ứng dụng vượt ngưỡng RAM")
         }
     }
 
@@ -161,8 +161,8 @@ final class MemoryAlertNotifier {
     /// The buttons alerts about an app can carry.
     private func registerCategories() {
         guard let center else { return }
-        let restart = UNNotificationAction(identifier: AlertResponse.restartActionID, title: "Khởi động lại", options: [])
-        let quit = UNNotificationAction(identifier: AlertResponse.quitActionID, title: "Thoát", options: [])
+        let restart = UNNotificationAction(identifier: AlertResponse.restartActionID, title: String(localized: "Khởi động lại"), options: [])
+        let quit = UNNotificationAction(identifier: AlertResponse.quitActionID, title: String(localized: "Thoát"), options: [])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Self.restartCategory, actions: [restart, quit], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: Self.quitCategory, actions: [quit], intentIdentifiers: [], options: []),
@@ -194,7 +194,8 @@ final class MemoryAlertNotifier {
         topApps: [ProcessMemoryInfo],
         leaks: [LeakSuspect],
         hogs: [CPUHog],
-        disk: DiskStatus?
+        disk: DiskStatus?,
+        ignoredKeys: Set<String> = []
     ) {
         let now = Date()
         let topList = Self.topAppsLine(topApps)
@@ -207,8 +208,8 @@ final class MemoryAlertNotifier {
             send(
                 .pressure,
                 id: "pressure",
-                title: pressure == .critical ? "RAM đang thiếu nghiêm trọng" : "RAM sắp hết",
-                body: "Thoát một ứng dụng sẽ giải phóng RAM ngay. Dùng nhiều nhất: \(topList)"
+                title: pressure == .critical ? String(localized: "RAM đang thiếu nghiêm trọng") : String(localized: "RAM sắp hết"),
+                body: String(localized: "Thoát một ứng dụng sẽ giải phóng RAM ngay. Dùng nhiều nhất: \(topList)")
             )
         }
         if pressure != .unknown { lastPressureLevel = pressure }
@@ -225,8 +226,8 @@ final class MemoryAlertNotifier {
             send(
                 .swap,
                 id: "swap",
-                title: "Máy đang phải dùng ổ đĩa thay RAM",
-                body: "Swap tăng thêm \(grown) trong 10 phút qua nên máy sẽ chậm hơn. Dùng nhiều nhất: \(topList)"
+                title: String(localized: "Máy đang phải dùng ổ đĩa thay RAM"),
+                body: String(localized: "Swap tăng thêm \(grown) trong 10 phút qua nên máy sẽ chậm hơn. Dùng nhiều nhất: \(topList)")
             )
         }
 
@@ -236,8 +237,8 @@ final class MemoryAlertNotifier {
             send(
                 .leak,
                 id: "leak-\(leak.pid)",
-                title: "\(leak.displayName) dùng RAM ngày càng nhiều",
-                body: "\(leak.summary). Khởi động lại ứng dụng thường sẽ lấy lại phần RAM này.",
+                title: String(localized: "\(leak.displayName) dùng RAM ngày càng nhiều"),
+                body: String(localized: "\(leak.summary). Khởi động lại ứng dụng thường sẽ lấy lại phần RAM này."),
                 target: resolveTarget?(leak.pid)
             )
         }
@@ -252,8 +253,8 @@ final class MemoryAlertNotifier {
             send(
                 .cpu,
                 id: "cpu-\(hog.id)",
-                title: "\(hog.group.displayName) đang ngốn CPU",
-                body: "\(hog.summary). Máy có thể nóng, quạt kêu và hao pin. Thoát hoặc khởi động lại ứng dụng nếu bạn không cần nó chạy.",
+                title: String(localized: "\(hog.group.displayName) đang ngốn CPU"),
+                body: String(localized: "\(hog.summary). Máy có thể nóng, quạt kêu và hao pin. Thoát hoặc khởi động lại ứng dụng nếu bạn không cần nó chạy."),
                 target: resolveTarget?(hog.group.pid)
             )
         }
@@ -267,13 +268,13 @@ final class MemoryAlertNotifier {
             lastLimitAlert = lastLimitAlert.filter { now.timeIntervalSince($0.value) < limitCooldown }
             for app in topApps where app.physicalFootprint >= limit && app.pid != front {
                 let key = MemoryInsightsEngine.historyKey(for: app)
-                guard lastLimitAlert[key] == nil else { continue }
+                guard lastLimitAlert[key] == nil, !ignoredKeys.contains(key) else { continue }
                 lastLimitAlert[key] = now
                 send(
                     .appLimit,
                     id: "limit-\(app.pid)",
-                    title: "\(app.displayName) đang dùng \(ByteFormatter.format(app.physicalFootprint)) RAM",
-                    body: "Vượt ngưỡng \(Int(limitGB)) GB bạn đặt. Khởi động lại thường lấy lại được nhiều RAM; thoát nếu bạn không cần nó.",
+                    title: String(localized: "\(app.displayName) đang dùng \(ByteFormatter.format(app.physicalFootprint)) RAM"),
+                    body: String(localized: "Vượt ngưỡng \(Int(limitGB)) GB bạn đặt. Khởi động lại thường lấy lại được nhiều RAM; thoát nếu bạn không cần nó."),
                     target: resolveTarget?(app.pid)
                 )
             }
@@ -285,8 +286,8 @@ final class MemoryAlertNotifier {
             send(
                 .disk,
                 id: "disk",
-                title: "Ổ đĩa khởi động sắp đầy",
-                body: "Chỉ còn \(ByteFormatter.format(disk.availableBytes)) trống. macOS cần chỗ cho swap và bộ nhớ đệm; ổ quá đầy làm máy chậm hẳn khi thiếu RAM."
+                title: String(localized: "Ổ đĩa khởi động sắp đầy"),
+                body: String(localized: "Chỉ còn \(ByteFormatter.format(disk.availableBytes)) trống. macOS cần chỗ cho swap và bộ nhớ đệm; ổ quá đầy làm máy chậm hẳn khi thiếu RAM.")
             )
         }
     }

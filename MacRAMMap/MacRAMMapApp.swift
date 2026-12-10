@@ -7,9 +7,21 @@
 //
 
 import SwiftUI
+import AppKit
+
+/// Receives .macrammap files opened from Finder.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let snapshots = urls.filter { $0.pathExtension.lowercased() == "macrammap" }
+        guard !snapshots.isEmpty else { return }
+        NotificationCenter.default.post(name: .openSnapshotFiles, object: nil, userInfo: ["urls": snapshots])
+    }
+}
 
 @main
 struct MacRAMMapApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     /// One shared model for the main window and the menu bar icon, so the
     /// background monitor keeps running after the window is closed.
@@ -22,6 +34,22 @@ struct MacRAMMapApp: App {
         }
         .defaultSize(width: 1280, height: 820)
         .commands {
+            // ── File menu: snapshots + CSV ─────────────────────────────────
+            CommandGroup(after: .newItem) {
+                Button("Lưu snapshot…") {
+                    NotificationCenter.default.post(name: .actionSaveSnapshot, object: nil)
+                }
+                .keyboardShortcut("s", modifiers: .command)
+                Button("Mở & so sánh snapshot…") {
+                    NotificationCenter.default.post(name: .actionOpenSnapshot, object: nil)
+                }
+                .keyboardShortcut("o", modifiers: .command)
+                Divider()
+                Button("Xuất danh sách tiến trình (CSV)…") {
+                    NotificationCenter.default.post(name: .actionExportCSV, object: nil)
+                }
+            }
+
             // ── View menu: refresh + memory clean-up ───────────────────────
             CommandGroup(after: .toolbar) {
                 Button("Làm mới") {

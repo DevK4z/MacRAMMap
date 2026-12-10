@@ -1,26 +1,63 @@
 #!/usr/bin/env bash
+#
+# Builds build/MacRAMMap.app without an Xcode project.
+#
+#   ./build.sh               this Mac's architecture only (fast, for development)
+#   ./build.sh --universal   Apple silicon + Intel (arm64 + x86_64, merged with lipo)
+#
 set -euo pipefail
+
+usage() {
+  sed -n '3,7p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+UNIVERSAL=0
+for arg in "$@"; do
+  case "$arg" in
+    --universal) UNIVERSAL=1 ;;
+    -h|--help)   usage; exit 0 ;;
+    *)           echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
+  esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+SRC="$SCRIPT_DIR/MacRAMMap"
 SDK="$(xcrun --show-sdk-path --sdk macosx)"
 APP="$SCRIPT_DIR/build/MacRAMMap.app"
-OBJ="$SCRIPT_DIR/build/MachHelpers.o"
+OBJ_DIR="$SCRIPT_DIR/build/obj"
 MODULE_CACHE="${TMPDIR:-/tmp}/macrammap-module-cache"
+MIN_MACOS="14.0"
 
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$MODULE_CACHE"
+if [ "$UNIVERSAL" = 1 ]; then
+  ARCHS=(arm64 x86_64)
+else
+  ARCHS=("$(uname -m)")
+fi
 
-cp "$SCRIPT_DIR/MacRAMMap/Info.plist" "$APP/Contents/Info.plist"
+rm -rf "$APP" "$OBJ_DIR"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OBJ_DIR" "$MODULE_CACHE"
+
+cp "$SRC/Info.plist" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable MacRAMMap" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.macrammap.app" "$APP/Contents/Info.plist"
 
-# Vietnamese localization (system menus, standard buttons, bundle strings)
-cp -R "$SCRIPT_DIR/MacRAMMap/Resources/vi.lproj" "$APP/Contents/Resources/"
+# ── Localization ────────────────────────────────────────────────────────────
+# InfoPlist.strings per language, and the String Catalog compiled into
+# <lang>.lproj/Localizable.strings(dict).
+for lproj in "$SRC"/Resources/*.lproj; do
+  [ -d "$lproj" ] && cp -R "$lproj" "$APP/Contents/Resources/"
+done
+CATALOG="$SRC/Resources/Localizable.xcstrings"
+if [ -f "$CATALOG" ]; then
+  echo "▶ Compiling Localizable.xcstrings..."
+  xcrun xcstringstool compile "$CATALOG" --output-directory "$APP/Contents/Resources" >/dev/null
+fi
 
+# ── App icon ────────────────────────────────────────────────────────────────
 echo "▶ Building app icon..."
-ICON_SRC="$SCRIPT_DIR/MacRAMMap/Resources/AppIcon-1024.png"
+ICON_SRC="$SRC/Resources/AppIcon-1024.png"
 if [ ! -f "$ICON_SRC" ]; then
   mkdir -p "$(dirname "$ICON_SRC")"
   swift "$SCRIPT_DIR/tools/make_icon.swift" "$ICON_SRC"
@@ -36,35 +73,56 @@ rm -rf "$ICONSET"
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$APP/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$APP/Contents/Info.plist"
 
-echo "▶ Compiling MachHelpers.c..."
-clang -c -O2 -mmacosx-version-min=14.0 \
-  "$SCRIPT_DIR/MacRAMMap/MachHelpers.c" \
-  -isysroot "$SDK" \
-  -o "$OBJ"
+# ── Compile, one architecture at a time ─────────────────────────────────────
+SWIFT_SOURCES=(
+  "$SRC/MacRAMMapApp.swift"
+  "$SRC/ContentView.swift"
+  "$SRC"/Models/*.swift
+  "$SRC"/Core/*.swift
+  "$SRC"/Utilities/*.swift
+  "$SRC"/Views/*.swift
+  "$SRC"/Views/Components/*.swift
+)
 
-echo "▶ Compiling Swift 6 sources..."
-TMPDIR="${TMPDIR:-/tmp}" swiftc -swift-version 6 \
-  -O \
-  -disable-sandbox \
-  -target arm64-apple-macosx14.0 \
-  -sdk "$SDK" \
-  -module-cache-path "$MODULE_CACHE" \
-  -Xcc -fmodules-cache-path="$MODULE_CACHE" \
-  -import-objc-header "$SCRIPT_DIR/MacRAMMap/MacRAMMap-Bridging-Header.h" \
-  -o "$APP/Contents/MacOS/MacRAMMap" \
-  "$OBJ" \
-  "$SCRIPT_DIR/MacRAMMap/MacRAMMapApp.swift" \
-  "$SCRIPT_DIR/MacRAMMap/ContentView.swift" \
-  "$SCRIPT_DIR/MacRAMMap/Models/"*.swift \
-  "$SCRIPT_DIR/MacRAMMap/Core/"*.swift \
-  "$SCRIPT_DIR/MacRAMMap/Utilities/"*.swift \
-  "$SCRIPT_DIR/MacRAMMap/Views/"*.swift \
-  "$SCRIPT_DIR/MacRAMMap/Views/Components/"*.swift
+BINARIES=()
+for arch in "${ARCHS[@]}"; do
+  ARCH_DIR="$OBJ_DIR/$arch"
+  mkdir -p "$ARCH_DIR"
+
+  echo "▶ [$arch] Compiling MachHelpers.c..."
+  clang -c -O2 -arch "$arch" -mmacosx-version-min="$MIN_MACOS" \
+    -isysroot "$SDK" \
+    -I "$SRC/MachHelpers/include" \
+    "$SRC/MachHelpers/MachHelpers.c" \
+    -o "$ARCH_DIR/MachHelpers.o"
+
+  echo "▶ [$arch] Compiling Swift 6 sources..."
+  TMPDIR="${TMPDIR:-/tmp}" swiftc -swift-version 6 \
+    -O \
+    -disable-sandbox \
+    -target "$arch-apple-macosx$MIN_MACOS" \
+    -sdk "$SDK" \
+    -module-cache-path "$MODULE_CACHE" \
+    -Xcc -fmodules-cache-path="$MODULE_CACHE" \
+    -import-objc-header "$SRC/MacRAMMap-Bridging-Header.h" \
+    -o "$ARCH_DIR/MacRAMMap" \
+    "$ARCH_DIR/MachHelpers.o" \
+    "${SWIFT_SOURCES[@]}"
+
+  BINARIES+=("$ARCH_DIR/MacRAMMap")
+done
+
+if [ "${#BINARIES[@]}" -gt 1 ]; then
+  echo "▶ Merging ${ARCHS[*]} with lipo..."
+  lipo -create "${BINARIES[@]}" -output "$APP/Contents/MacOS/MacRAMMap"
+else
+  cp "${BINARIES[0]}" "$APP/Contents/MacOS/MacRAMMap"
+fi
 
 echo "▶ Signing MacRAMMap.app..."
 codesign --force --sign - \
-  --entitlements "$SCRIPT_DIR/MacRAMMap/MacRAMMap.entitlements" \
+  --entitlements "$SRC/MacRAMMap.entitlements" \
   "$APP"
 
-rm -f "$OBJ"
-echo "✅ Built: $APP"
+rm -rf "$OBJ_DIR"
+echo "✅ Built: $APP ($(lipo -archs "$APP/Contents/MacOS/MacRAMMap"))"

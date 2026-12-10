@@ -2,9 +2,9 @@
 //  MenuBarPanel.swift
 //  MacRAMMap
 //
-//  The menu bar popover: live RAM in use + pressure, biggest apps with a
-//  Thoát button, idle-app suggestions (Thoát tất cả) and leak warnings
-//  (Khởi động lại). Works with the main window closed.
+//  The menu bar popover: live RAM in use + pressure, a quick clean button,
+//  biggest apps with a Thoát button, idle-app suggestions (Thoát tất cả)
+//  and leak warnings (Khởi động lại). Works with the main window closed.
 //
 
 import SwiftUI
@@ -40,9 +40,10 @@ struct MenuBarPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
+            QuickCleanButton(viewModel: viewModel)
 
             if !viewModel.leakSuspects.isEmpty {
-                section("RAM tăng liên tục", systemImage: "chart.line.uptrend.xyaxis", tint: .orange) {
+                section(String(localized: "RAM tăng liên tục"), systemImage: "chart.line.uptrend.xyaxis", tint: .orange) {
                     ForEach(viewModel.leakSuspects.prefix(3)) { leak in
                         leakRow(leak)
                     }
@@ -50,7 +51,7 @@ struct MenuBarPanel: View {
             }
 
             if !viewModel.cpuHogs.isEmpty {
-                section("Đang ngốn CPU", systemImage: "flame.fill", tint: .orange) {
+                section(String(localized: "Đang ngốn CPU"), systemImage: "flame.fill", tint: .orange) {
                     ForEach(viewModel.cpuHogs.prefix(3)) { hog in
                         appRow(hog.group, detail: hog.shortReason)
                     }
@@ -58,7 +59,7 @@ struct MenuBarPanel: View {
             }
 
             if !viewModel.quitSuggestions.isEmpty {
-                section("Nên tắt bớt", systemImage: "lightbulb.fill", tint: .yellow) {
+                section(String(localized: "Nên tắt bớt"), systemImage: "lightbulb.fill", tint: .yellow) {
                     ForEach(viewModel.quitSuggestions) { suggestion in
                         appRow(suggestion.group, detail: suggestion.reason)
                     }
@@ -67,14 +68,14 @@ struct MenuBarPanel: View {
                 }
             }
 
-            section("Dùng nhiều RAM nhất", systemImage: "square.stack.3d.up.fill", tint: .secondary) {
+            section(String(localized: "Dùng nhiều RAM nhất"), systemImage: "square.stack.3d.up.fill", tint: .secondary) {
                 if viewModel.topApps.isEmpty {
                     Text("Đang thu thập dữ liệu…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(viewModel.topApps.prefix(6)) { app in
-                        appRow(app, detail: app.isGroup ? "\(app.memberCount) tiến trình" : nil)
+                        appRow(app, detail: app.isGroup ? String(localized: "\(app.memberCount) tiến trình") : nil)
                     }
                 }
             }
@@ -118,8 +119,8 @@ struct MenuBarPanel: View {
                 CompositionBar(slices: MemoryComposition.slices(for: snap), total: snap.totalPhysicalMemory, height: 8)
 
                 HStack(spacing: 12) {
-                    Text(verbatim: "Bộ nhớ đệm \(ByteFormatter.format(snap.cachedFilesBytes))")
-                    Text(verbatim: "Đã nén \(ByteFormatter.format(snap.compressorBytes))")
+                    Text(verbatim: String(localized: "Bộ nhớ đệm \(ByteFormatter.format(snap.cachedFilesBytes))"))
+                    Text(verbatim: String(localized: "Đã nén \(ByteFormatter.format(snap.compressorBytes))"))
                     Text(verbatim: "Swap \(ByteFormatter.format(snap.swapUsed))")
                 }
                 .font(.caption2.monospacedDigit())
@@ -182,7 +183,7 @@ struct MenuBarPanel: View {
                 Text(verbatim: leak.displayName)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
-                Text(verbatim: "\(leak.summary). Khởi động lại sẽ lấy lại phần RAM này.")
+                Text(verbatim: String(localized: "\(leak.summary). Khởi động lại sẽ lấy lại phần RAM này."))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

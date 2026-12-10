@@ -29,29 +29,29 @@ enum MemoryCleanAction: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .cleanAll:                 "Dọn RAM nhanh"
-        case .purgeFileCache:           "Xoá bộ nhớ đệm tệp"
-        case .simulatePressureWarning:  "Yêu cầu ứng dụng nhả bộ nhớ đệm"
-        case .simulatePressureCritical: "Ép tất cả ứng dụng nhả bộ nhớ đệm"
+        case .cleanAll:                 String(localized: "Dọn RAM nhanh")
+        case .purgeFileCache:           String(localized: "Xoá bộ nhớ đệm tệp")
+        case .simulatePressureWarning:  String(localized: "Yêu cầu ứng dụng nhả bộ nhớ đệm")
+        case .simulatePressureCritical: String(localized: "Ép tất cả ứng dụng nhả bộ nhớ đệm")
         }
     }
 
     var subtitle: String {
         switch self {
         case .cleanAll:
-            "Yêu cầu các ứng dụng nhả bộ nhớ đệm rồi xoá bộ nhớ đệm tệp. Ứng dụng có thể chậm một chút khi đọc lại tệp; macOS sẽ nạp lại bộ nhớ đệm sau vài giây."
+            String(localized: "Yêu cầu các ứng dụng nhả bộ nhớ đệm rồi xoá bộ nhớ đệm tệp. Ứng dụng có thể chậm một chút khi đọc lại tệp; macOS sẽ nạp lại bộ nhớ đệm sau vài giây.")
         case .purgeFileCache:
-            "Chạy lệnh purge để xoá bộ nhớ đệm ổ đĩa. RAM chỉ trống được trong chốc lát vì tệp sẽ được đọc lại."
+            String(localized: "Chạy lệnh purge để xoá bộ nhớ đệm ổ đĩa. RAM chỉ trống được trong chốc lát vì tệp sẽ được đọc lại.")
         case .simulatePressureWarning:
-            "Báo cho các ứng dụng bỏ phần bộ nhớ đệm có thể huỷ, không đóng ứng dụng nào."
+            String(localized: "Báo cho các ứng dụng bỏ phần bộ nhớ đệm có thể huỷ, không đóng ứng dụng nào.")
         case .simulatePressureCritical:
-            "Buộc mọi ứng dụng bỏ bộ nhớ đệm mạnh tay. Chủ yếu để thử nghiệm; máy sẽ chậm một lúc khi bộ nhớ đệm được tạo lại."
+            String(localized: "Buộc mọi ứng dụng bỏ bộ nhớ đệm mạnh tay. Chủ yếu để thử nghiệm; máy sẽ chậm một lúc khi bộ nhớ đệm được tạo lại.")
         }
     }
 
     /// Shown before cleaning when RAM is not under pressure.
     static let notNeededWarning =
-        "RAM đang không thiếu nên không có gì cần giải phóng. Xoá bộ nhớ đệm chỉ khiến ứng dụng phải đọc lại tệp từ ổ đĩa (chậm hơn một chút), và macOS sẽ nạp lại nó sau vài giây.\n\nMuốn giải phóng RAM thật sự, hãy thoát một ứng dụng bạn không dùng."
+        String(localized: "RAM đang không thiếu nên không có gì cần giải phóng. Xoá bộ nhớ đệm chỉ khiến ứng dụng phải đọc lại tệp từ ổ đĩa (chậm hơn một chút), và macOS sẽ nạp lại nó sau vài giây.\n\nMuốn giải phóng RAM thật sự, hãy thoát một ứng dụng bạn không dùng.")
 
     var systemImage: String {
         switch self {
@@ -123,11 +123,11 @@ enum MemoryCleanError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .cancelledByUser:
-            "Đã huỷ xác thực, bộ nhớ không thay đổi."
+            String(localized: "Đã huỷ xác thực, bộ nhớ không thay đổi.")
         case .executionFailed(let status, let stderr):
             stderr.isEmpty
-                ? "Dọn RAM thất bại (mã lỗi \(status))."
-                : "Dọn RAM thất bại (mã lỗi \(status)): \(stderr)"
+                ? String(localized: "Dọn RAM thất bại (mã lỗi \(status)).")
+                : String(localized: "Dọn RAM thất bại (mã lỗi \(status)): \(stderr)")
         }
     }
 }

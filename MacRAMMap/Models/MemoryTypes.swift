@@ -132,10 +132,10 @@ enum MemoryPressureLevel: Int, Sendable, Codable, CaseIterable {
 
     var label: String {
         switch self {
-        case .unknown:  "Không rõ"
-        case .normal:   "Bình thường"
-        case .warning:  "Cảnh báo"
-        case .critical: "Nghiêm trọng"
+        case .unknown:  String(localized: "Không rõ")
+        case .normal:   String(localized: "Bình thường")
+        case .warning:  String(localized: "Cảnh báo")
+        case .critical: String(localized: "Nghiêm trọng")
         }
     }
 
@@ -143,13 +143,13 @@ enum MemoryPressureLevel: Int, Sendable, Codable, CaseIterable {
     var explanation: String {
         switch self {
         case .unknown:
-            "Chưa đọc được trạng thái bộ nhớ."
+            String(localized: "Chưa đọc được trạng thái bộ nhớ.")
         case .normal:
-            "Máy đang đủ RAM, không cần dọn dẹp gì."
+            String(localized: "Máy đang đủ RAM, không cần dọn dẹp gì.")
         case .warning:
-            "RAM bắt đầu thiếu: macOS đang nén dữ liệu và ghi bớt ra ổ đĩa. Thoát các ứng dụng không dùng sẽ giúp máy nhanh hơn."
+            String(localized: "RAM bắt đầu thiếu: macOS đang nén dữ liệu và ghi bớt ra ổ đĩa. Thoát các ứng dụng không dùng sẽ giúp máy nhanh hơn.")
         case .critical:
-            "RAM đang thiếu nghiêm trọng, máy có thể chậm rõ rệt. Hãy thoát ngay những ứng dụng lớn không cần thiết."
+            String(localized: "RAM đang thiếu nghiêm trọng, máy có thể chậm rõ rệt. Hãy thoát ngay những ứng dụng lớn không cần thiết.")
         }
     }
 

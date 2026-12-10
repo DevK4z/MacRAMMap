@@ -5,6 +5,8 @@
 //  Buttons shared by the Overview, the Apps screen and the menu bar panel:
 //    • Khởi động lại — for the app a leaking process belongs to
 //    • Thoát tất cả  — for the idle-app suggestions, confirmed first
+//    • Bỏ qua        — put an app on the ignore list
+//    • Dọn RAM nhanh — the menu bar panel's clean button
 //
 
 import SwiftUI
@@ -58,7 +60,7 @@ struct QuitAllSuggestionsButton: View {
     static func message(for apps: [ProcessMemoryInfo]) -> String {
         let names = apps.map(\.displayName).joined(separator: ", ")
         let total = apps.reduce(UInt64(0)) { $0 &+ $1.physicalFootprint }
-        return "\(names) sẽ đóng bình thường và có thể hỏi lưu tệp. Giải phóng khoảng \(ByteFormatter.format(total))."
+        return String(localized: "\(names) sẽ đóng bình thường và có thể hỏi lưu tệp. Giải phóng khoảng \(ByteFormatter.format(total)).")
     }
 }
 
@@ -71,7 +73,7 @@ struct QuitAllInlineButton: View {
     var body: some View {
         let apps = viewModel.quitSuggestions.map(\.group)
         if apps.count >= 2 {
-            Button(armed ? "Bấm lần nữa để thoát \(apps.count) ứng dụng" : "Thoát tất cả") {
+            Button(armed ? String(localized: "Bấm lần nữa để thoát \(apps.count) ứng dụng") : String(localized: "Thoát tất cả")) {
                 if armed {
                     armed = false
                     viewModel.quitApps(apps)
@@ -86,6 +88,99 @@ struct QuitAllInlineButton: View {
             .controlSize(.small)
             .tint(armed ? .red : nil)
             .help(QuitAllSuggestionsButton.message(for: apps))
+        }
+    }
+}
+
+/// "Bỏ qua" (an eye with a slash) for an app: no more quit suggestions or
+/// warnings about it. Managed in Cài đặt → Danh sách bỏ qua. Shows nothing
+/// for rows without a stable identity.
+struct IgnoreAppButton: View {
+    let viewModel: MemoryMonitorViewModel
+    let row: ProcessMemoryInfo
+
+    var body: some View {
+        if viewModel.ignoreKey(for: row) != nil {
+            let name = IgnoreListStore.name(for: viewModel.appRow(containing: row.pid) ?? row)
+            Button {
+                viewModel.ignore(row)
+            } label: {
+                Image(systemName: "eye.slash")
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .foregroundStyle(.secondary)
+            .help("Bỏ qua \(name): không gợi ý thoát hay cảnh báo về ứng dụng này nữa. Bỏ khỏi danh sách trong Cài đặt.")
+        }
+    }
+}
+
+/// "Dọn RAM nhanh" for the menu bar panel. The main window's confirmation
+/// alert is not available there (the window may be closed), so while RAM
+/// is not short the first click explains and arms the button instead.
+struct QuickCleanButton: View {
+    let viewModel: MemoryMonitorViewModel
+    @State private var armed = false
+    @State private var disarmTask: Task<Void, Never>?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                if viewModel.isCleaning {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Đang dọn RAM…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        clicked()
+                    } label: {
+                        Label(armed ? String(localized: "Bấm lần nữa để dọn") : String(localized: "Dọn RAM nhanh"), systemImage: "sparkles")
+                    }
+                    .controlSize(.small)
+                    .tint(armed ? .orange : .accentColor)
+                    .help(MemoryCleanAction.cleanAll.title)
+                    if let result = recentResult {
+                        Text(verbatim: String(localized: "Lần trước: RAM trống \(ByteFormatter.formatDelta(result.freeGainBytes))"))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if armed && !viewModel.isCleaning {
+                Text("RAM đang đủ. Dọn bây giờ chủ yếu xoá bộ nhớ đệm, macOS sẽ nạp lại sau vài giây.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The last clean, if it was within the last 10 minutes.
+    private var recentResult: MemoryCleanResult? {
+        guard let result = viewModel.lastCleanResult,
+              Date().timeIntervalSince(result.timestamp) < 600 else { return nil }
+        return result
+    }
+
+    private func clicked() {
+        disarmTask?.cancel()
+        if armed {
+            armed = false
+            viewModel.cleanMemory(.cleanAll)
+        } else if viewModel.cleanNeedsConfirmation {
+            armed = true
+            disarmTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                armed = false
+            }
+        } else {
+            // RAM is short: no need to ask.
+            viewModel.requestClean(.cleanAll)
         }
     }
 }

@@ -3,10 +3,27 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>vi</string>
-	<key>CFBundleLocalizations</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>MacRAMMap</string>
+	<key>CFBundleDocumentTypes</key>
 	<array>
-		<string>vi</string>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>macrammap</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>MacRAMMap Snapshot</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.macrammap.snapshot</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
@@ -14,46 +31,25 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>vi</string>
+	</array>
 	<key>CFBundleName</key>
-	<string>MacRAMMap</string>
-	<key>CFBundleDisplayName</key>
 	<string>MacRAMMap</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 DevK4z. MIT License.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
-	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026. All rights reserved.</string>
-	<!-- Privileged Helper Tool registration (Step 4) -->
-	<key>SMPrivilegedExecutables</key>
-	<dict>
-		<key>com.macrammap.helper</key>
-		<string>identifier "com.macrammap.helper" and anchor apple generic</string>
-	</dict>
-	<!-- Document type for .macrammap snapshot files -->
-	<key>CFBundleDocumentTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>MacRAMMap Snapshot</string>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>com.macrammap.snapshot</string>
-			</array>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>macrammap</string>
-			</array>
-		</dict>
-	</array>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

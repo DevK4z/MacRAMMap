@@ -46,7 +46,7 @@ struct LeakSuspect: Identifiable, Sendable, Equatable {
 
     var summary: String {
         let minutes = max(1, Int(duration / 60))
-        return "Tăng từ \(ByteFormatter.format(startBytes)) lên \(ByteFormatter.format(currentBytes)) trong \(minutes) phút"
+        return String(localized: "Tăng từ \(ByteFormatter.format(startBytes)) lên \(ByteFormatter.format(currentBytes)) trong \(minutes) phút")
     }
 }
 
@@ -70,11 +70,11 @@ struct CPUHog: Identifiable, Sendable, Equatable {
 
     /// "CPU 182% liên tục 3 phút"
     var shortReason: String {
-        "CPU \(Int(cpuPercent.rounded()))% liên tục \(MemoryInsightsEngine.formatDuration(window))"
+        String(localized: "CPU \(Int(cpuPercent.rounded()))% liên tục \(MemoryInsightsEngine.formatDuration(window))")
     }
 
     var summary: String {
-        "Dùng trung bình \(Int(cpuPercent.rounded()))% CPU trong \(MemoryInsightsEngine.formatDuration(window)) qua"
+        String(localized: "Dùng trung bình \(Int(cpuPercent.rounded()))% CPU trong \(MemoryInsightsEngine.formatDuration(window)) qua")
     }
 }
 
@@ -123,6 +123,15 @@ final class MemoryInsightsEngine {
     private(set) var leakSuspects: [LeakSuspect] = []
     private(set) var cpuHogs: [CPUHog] = []
 
+    /// Ignore-list keys (see `historyKey`): never suggested or reported.
+    /// Applied at once to the current results.
+    var ignoredKeys: Set<String> = [] {
+        didSet { if ignoredKeys != oldValue { applyIgnoreList() } }
+    }
+    /// Each process's app key at the last walk, to match leaks (found per
+    /// process, often in a helper) against the ignore list.
+    private var keyByPID: [Int32: String] = [:]
+
     init() {
         let now = Date()
         if let front = NSWorkspace.shared.frontmostApplication {
@@ -158,6 +167,10 @@ final class MemoryInsightsEngine {
         recordFootprints(processes, at: now)
         recordGroupFootprints(groups, at: now)
 
+        var keys = [Int32: String](minimumCapacity: processes.count)
+        for proc in processes { keys[proc.pid] = Self.historyKey(for: proc) }
+        keyByPID = keys
+
         let cpuPercentByPID = averageCPUPercent(now: now)
         leakSuspects = detectLeaks(processes: processes)
         cpuHogs = detectCPUHogs(groups: groups)
@@ -167,6 +180,25 @@ final class MemoryInsightsEngine {
             now: now,
             blockReason: blockReason
         )
+        applyIgnoreList()
+    }
+
+    /// Drops ignored apps from the current results.
+    private func applyIgnoreList() {
+        guard !ignoredKeys.isEmpty else { return }
+        suggestions.removeAll { ignoredKeys.contains(Self.historyKey(for: $0.group)) }
+        cpuHogs.removeAll { ignoredKeys.contains(Self.historyKey(for: $0.group)) }
+        leakSuspects.removeAll { keyByPID[$0.pid].map(ignoredKeys.contains) ?? false }
+    }
+
+    /// Forgets processes that were just quit or are restarting, so neither
+    /// the views nor the alerts keep reporting them until the next walk.
+    func forget(pids: Set<Int32>) {
+        guard !pids.isEmpty else { return }
+        leakSuspects.removeAll { pids.contains($0.pid) }
+        suggestions.removeAll { pids.contains($0.group.pid) }
+        cpuHogs.removeAll { pids.contains($0.group.pid) }
+        for pid in pids { footprintHistory[pid] = nil }
     }
 
     // MARK: - CPU
@@ -349,11 +381,11 @@ final class MemoryInsightsEngine {
             if let used = lastActivation[group.pid] {
                 let idle = now.timeIntervalSince(used)
                 guard idle >= recentlyUsedWindow else { continue }
-                reason = "Không dùng \(Self.formatDuration(idle)) · CPU \(ByteFormatter.formatPercent(cpu))"
+                reason = String(localized: "Không dùng \(Self.formatDuration(idle)) · CPU \(ByteFormatter.formatPercent(cpu))")
             } else if app.isHidden {
-                reason = "Đang ẩn · CPU \(ByteFormatter.formatPercent(cpu))"
+                reason = String(localized: "Đang ẩn · CPU \(ByteFormatter.formatPercent(cpu))")
             } else {
-                reason = "Chạy nền, không hoạt động · CPU \(ByteFormatter.formatPercent(cpu))"
+                reason = String(localized: "Chạy nền, không hoạt động · CPU \(ByteFormatter.formatPercent(cpu))")
             }
 
             result.append(QuitSuggestion(group: group, cpuPercent: cpu, reason: reason))
@@ -363,9 +395,9 @@ final class MemoryInsightsEngine {
 
     nonisolated static func formatDuration(_ seconds: TimeInterval) -> String {
         let minutes = Int(seconds / 60)
-        if minutes < 60 { return "\(max(minutes, 1)) phút" }
+        if minutes < 60 { return String(localized: "\(max(minutes, 1)) phút") }
         let hours = minutes / 60
         let rem = minutes % 60
-        return rem == 0 ? "\(hours) giờ" : "\(hours) giờ \(rem) phút"
+        return rem == 0 ? String(localized: "\(hours) giờ") : String(localized: "\(hours) giờ \(rem) phút")
     }
 }

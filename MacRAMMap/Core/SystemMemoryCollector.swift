@@ -20,6 +20,9 @@
 //
 
 import Foundation
+#if SWIFT_PACKAGE
+import MachHelpers   // the app gets these through its bridging header
+#endif
 
 enum SystemMemoryCollector {
 

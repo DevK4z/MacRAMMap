@@ -56,10 +56,10 @@ struct MemoryPressureTab: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
-                    Text(verbatim: "Áp lực bộ nhớ: \(level.label)")
+                    Text(verbatim: String(localized: "Áp lực bộ nhớ: \(level.label)"))
                         .font(.title3.weight(.semibold))
                     StatusPill(
-                        text: isLive ? "Theo dõi mỗi \(viewModel.pollingInterval.title)" : "Làm mới thủ công",
+                        text: isLive ? String(localized: "Theo dõi mỗi \(viewModel.pollingInterval.title)") : String(localized: "Làm mới thủ công"),
                         systemImage: isLive ? "dot.radiowaves.left.and.right" : "hand.tap",
                         color: isLive ? .green : .secondary
                     )
@@ -101,22 +101,22 @@ struct MemoryPressureTab: View {
         let r = viewModel.rates
         let s = viewModel.snapshot
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-            rateCard("Đọc trang từ đĩa", rate: r.pageinsPerSecond, total: s?.pageins, color: MemoryColors.pageins,
-                     help: "Page-in: macOS đọc dữ liệu từ ổ đĩa vào RAM, ví dụ khi mở tệp hoặc ứng dụng.")
-            rateCard("Ghi trang ra đĩa", rate: r.pageoutsPerSecond, total: s?.pageouts, color: MemoryColors.pageouts,
-                     help: "Page-out: macOS đẩy dữ liệu từ RAM ra ổ đĩa để lấy chỗ. Tăng liên tục là dấu hiệu thiếu RAM.")
-            rateCard("Nén trang", rate: r.compressionsPerSecond, total: s?.compressions, color: MemoryColors.compress,
-                     help: "Số trang bộ nhớ được nén mỗi giây để tiết kiệm RAM.")
-            rateCard("Giải nén trang", rate: r.decompressionsPerSecond, total: s?.decompressions, color: MemoryColors.decompress,
-                     help: "Số trang được giải nén khi ứng dụng cần dùng lại.")
-            rateCard("Swap vào", rate: r.swapinsPerSecond, total: s?.swapins, color: MemoryColors.swapins,
-                     help: "Swap-in: dữ liệu được đọc lại từ tệp swap trên ổ đĩa.")
+            rateCard(String(localized: "Đọc trang từ đĩa"), rate: r.pageinsPerSecond, total: s?.pageins, color: MemoryColors.pageins,
+                     help: String(localized: "Page-in: macOS đọc dữ liệu từ ổ đĩa vào RAM, ví dụ khi mở tệp hoặc ứng dụng."))
+            rateCard(String(localized: "Ghi trang ra đĩa"), rate: r.pageoutsPerSecond, total: s?.pageouts, color: MemoryColors.pageouts,
+                     help: String(localized: "Page-out: macOS đẩy dữ liệu từ RAM ra ổ đĩa để lấy chỗ. Tăng liên tục là dấu hiệu thiếu RAM."))
+            rateCard(String(localized: "Nén trang"), rate: r.compressionsPerSecond, total: s?.compressions, color: MemoryColors.compress,
+                     help: String(localized: "Số trang bộ nhớ được nén mỗi giây để tiết kiệm RAM."))
+            rateCard(String(localized: "Giải nén trang"), rate: r.decompressionsPerSecond, total: s?.decompressions, color: MemoryColors.decompress,
+                     help: String(localized: "Số trang được giải nén khi ứng dụng cần dùng lại."))
+            rateCard(String(localized: "Swap vào"), rate: r.swapinsPerSecond, total: s?.swapins, color: MemoryColors.swapins,
+                     help: String(localized: "Swap-in: dữ liệu được đọc lại từ tệp swap trên ổ đĩa."))
             rateCard("Swap ra", rate: r.swapoutsPerSecond, total: s?.swapouts, color: MemoryColors.swapouts,
-                     help: "Swap-out: dữ liệu bị ghi ra tệp swap. Đây là dấu hiệu rõ nhất của việc thiếu RAM.")
-            rateCard("Cấp phát trang mới", rate: r.zeroFillsPerSecond, total: s?.zeroFills, color: MemoryColors.zeroFills,
-                     help: "Zero-fill: trang bộ nhớ mới, trống được cấp cho ứng dụng.")
-            rateCard("Lỗi trang", rate: r.faultsPerSecond, total: s?.faults, color: .secondary,
-                     help: "Page fault: số lần ứng dụng truy cập một trang chưa sẵn trong bộ nhớ. Số lớn là bình thường.")
+                     help: String(localized: "Swap-out: dữ liệu bị ghi ra tệp swap. Đây là dấu hiệu rõ nhất của việc thiếu RAM."))
+            rateCard(String(localized: "Cấp phát trang mới"), rate: r.zeroFillsPerSecond, total: s?.zeroFills, color: MemoryColors.zeroFills,
+                     help: String(localized: "Zero-fill: trang bộ nhớ mới, trống được cấp cho ứng dụng."))
+            rateCard(String(localized: "Lỗi trang"), rate: r.faultsPerSecond, total: s?.faults, color: .secondary,
+                     help: String(localized: "Page fault: số lần ứng dụng truy cập một trang chưa sẵn trong bộ nhớ. Số lớn là bình thường."))
         }
     }
 
@@ -134,7 +134,7 @@ struct MemoryPressureTab: View {
             }
             Text(verbatim: ByteFormatter.formatRate(rate))
                 .font(.system(.title2, design: .rounded).weight(.semibold).monospacedDigit())
-            Text(verbatim: total.map { "Từ lúc khởi động: \(ByteFormatter.integer($0))" } ?? " ")
+            Text(verbatim: total.map { String(localized: "Từ lúc khởi động: \(ByteFormatter.integer($0))") } ?? " ")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
@@ -149,19 +149,19 @@ struct MemoryPressureTab: View {
     private var pagingChart: some View {
         let points = viewModel.activityHistory.flatMap { sample in
             [
-                RatePoint(timestamp: sample.timestamp, series: "Đọc trang", value: sample.pageinsPerSecond),
+                RatePoint(timestamp: sample.timestamp, series: String(localized: "Đọc trang"), value: sample.pageinsPerSecond),
                 RatePoint(timestamp: sample.timestamp, series: "Ghi trang", value: sample.pageoutsPerSecond),
-                RatePoint(timestamp: sample.timestamp, series: "Swap vào", value: sample.swapinsPerSecond),
+                RatePoint(timestamp: sample.timestamp, series: String(localized: "Swap vào"), value: sample.swapinsPerSecond),
                 RatePoint(timestamp: sample.timestamp, series: "Swap ra", value: sample.swapoutsPerSecond),
             ]
         }
         return chartCard(
-            title: "Phân trang & swap",
+            title: String(localized: "Phân trang & swap"),
             points: points,
             colors: [
-                "Đọc trang": MemoryColors.pageins,
+                String(localized: "Đọc trang"): MemoryColors.pageins,
                 "Ghi trang": MemoryColors.pageouts,
-                "Swap vào": MemoryColors.swapins,
+                String(localized: "Swap vào"): MemoryColors.swapins,
                 "Swap ra": MemoryColors.swapouts,
             ]
         )
@@ -170,25 +170,25 @@ struct MemoryPressureTab: View {
     private var compressionChart: some View {
         let points = viewModel.activityHistory.flatMap { sample in
             [
-                RatePoint(timestamp: sample.timestamp, series: "Nén", value: sample.compressionsPerSecond),
-                RatePoint(timestamp: sample.timestamp, series: "Giải nén", value: sample.decompressionsPerSecond),
-                RatePoint(timestamp: sample.timestamp, series: "Cấp phát mới", value: sample.zeroFillsPerSecond),
+                RatePoint(timestamp: sample.timestamp, series: String(localized: "Nén"), value: sample.compressionsPerSecond),
+                RatePoint(timestamp: sample.timestamp, series: String(localized: "Giải nén"), value: sample.decompressionsPerSecond),
+                RatePoint(timestamp: sample.timestamp, series: String(localized: "Cấp phát mới"), value: sample.zeroFillsPerSecond),
             ]
         }
         return chartCard(
-            title: "Nén & cấp phát bộ nhớ",
+            title: String(localized: "Nén & cấp phát bộ nhớ"),
             points: points,
             colors: [
-                "Nén": MemoryColors.compress,
-                "Giải nén": MemoryColors.decompress,
-                "Cấp phát mới": MemoryColors.zeroFills,
+                String(localized: "Nén"): MemoryColors.compress,
+                String(localized: "Giải nén"): MemoryColors.decompress,
+                String(localized: "Cấp phát mới"): MemoryColors.zeroFills,
             ]
         )
     }
 
     private func chartCard(title: String, points: [RatePoint], colors: KeyValuePairs<String, Color>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: title, subtitle: "Số trang mỗi giây")
+            SectionHeader(title: title, subtitle: String(localized: "Số trang mỗi giây"))
 
             if points.isEmpty {
                 VStack(spacing: 8) {
@@ -203,10 +203,10 @@ struct MemoryPressureTab: View {
             } else {
                 Chart(points) { pt in
                     LineMark(
-                        x: .value("Thời gian", pt.timestamp),
-                        y: .value("Trang/giây", pt.value)
+                        x: .value(String(localized: "Thời gian"), pt.timestamp),
+                        y: .value(String(localized: "Trang/giây"), pt.value)
                     )
-                    .foregroundStyle(by: .value("Loại", pt.series))
+                    .foregroundStyle(by: .value(String(localized: "Loại"), pt.series))
                     .interpolationMethod(.monotone)
                 }
                 .chartForegroundStyleScale(colors)
@@ -221,16 +221,16 @@ struct MemoryPressureTab: View {
 
     private var countersCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(title: "Bộ đếm từ lúc khởi động", systemImage: "number", tint: .secondary)
+            SectionHeader(title: String(localized: "Bộ đếm từ lúc khởi động"), systemImage: "number", tint: .secondary)
             if let s = viewModel.snapshot {
-                statRow("Lỗi trang", ByteFormatter.integer(s.faults))
-                statRow("Lỗi copy-on-write", ByteFormatter.integer(s.cowFaults))
-                statRow("Cấp phát trang mới", ByteFormatter.integer(s.zeroFills))
-                statRow("Đọc trang từ đĩa", ByteFormatter.integer(s.pageins))
-                statRow("Ghi trang ra đĩa", ByteFormatter.integer(s.pageouts))
-                statRow("Nén trang", ByteFormatter.integer(s.compressions))
-                statRow("Giải nén trang", ByteFormatter.integer(s.decompressions))
-                statRow("Swap vào / ra", "\(ByteFormatter.integer(s.swapins)) / \(ByteFormatter.integer(s.swapouts))")
+                statRow(String(localized: "Lỗi trang"), ByteFormatter.integer(s.faults))
+                statRow(String(localized: "Lỗi copy-on-write"), ByteFormatter.integer(s.cowFaults))
+                statRow(String(localized: "Cấp phát trang mới"), ByteFormatter.integer(s.zeroFills))
+                statRow(String(localized: "Đọc trang từ đĩa"), ByteFormatter.integer(s.pageins))
+                statRow(String(localized: "Ghi trang ra đĩa"), ByteFormatter.integer(s.pageouts))
+                statRow(String(localized: "Nén trang"), ByteFormatter.integer(s.compressions))
+                statRow(String(localized: "Giải nén trang"), ByteFormatter.integer(s.decompressions))
+                statRow(String(localized: "Swap vào / ra"), "\(ByteFormatter.integer(s.swapins)) / \(ByteFormatter.integer(s.swapouts))")
             } else {
                 Text("Chưa có dữ liệu")
                     .font(.caption)
@@ -242,12 +242,12 @@ struct MemoryPressureTab: View {
 
     private var eventsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(title: "Lịch sử thay đổi áp lực", systemImage: "clock.arrow.circlepath", tint: .secondary)
+            SectionHeader(title: String(localized: "Lịch sử thay đổi áp lực"), systemImage: "clock.arrow.circlepath", tint: .secondary)
             if viewModel.pressureEvents.isEmpty {
                 InlineEmptyState(
                     systemImage: "checkmark.circle",
-                    title: "Chưa có thay đổi nào",
-                    message: "Mỗi khi macOS chuyển giữa Bình thường, Cảnh báo và Nghiêm trọng, thời điểm đó sẽ được ghi lại ở đây.",
+                    title: String(localized: "Chưa có thay đổi nào"),
+                    message: String(localized: "Mỗi khi macOS chuyển giữa Bình thường, Cảnh báo và Nghiêm trọng, thời điểm đó sẽ được ghi lại ở đây."),
                     tint: .green
                 )
             } else {

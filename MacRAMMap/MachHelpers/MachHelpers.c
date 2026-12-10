@@ -8,7 +8,7 @@
 //  is cumbersome or unsound to express in Swift.
 //
 
-#include "MacRAMMap-Bridging-Header.h"
+#include "MachHelpers.h"
 
 // ─── Host Port ────────────────────────────────────────────────────────────────
 

@@ -11,6 +11,7 @@ import Foundation
 import SwiftUI
 import AppKit
 import Observation
+import UniformTypeIdentifiers
 
 // MARK: - Supporting Types
 
@@ -19,13 +20,15 @@ enum PollingInterval: String, CaseIterable, Identifiable, Sendable {
     case twoSeconds  = "2s"
     case fiveSeconds = "5s"
 
+    static let defaultsKey = "pollingInterval"
+
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .manual:      "Thủ công"
-        case .twoSeconds:  "2 giây"
-        case .fiveSeconds: "5 giây"
+        case .manual:      String(localized: "Thủ công")
+        case .twoSeconds:  String(localized: "2 giây")
+        case .fiveSeconds: String(localized: "5 giây")
         }
     }
 
@@ -62,7 +65,7 @@ struct MenuBarStatus: Equatable, Sendable {
 
 /// What the menu bar shows next to its icon (Cài đặt → Thanh menu).
 enum MenuBarStyle: String, CaseIterable, Identifiable, Sendable {
-    case percent, used, percentAndCPU, iconOnly
+    case percent, used, available, percentAndCPU, iconOnly
 
     static let defaultsKey = "menuBarStyle"
 
@@ -70,10 +73,11 @@ enum MenuBarStyle: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .percent:       "Phần trăm RAM (72%)"
-        case .used:          "RAM đã dùng (11,5 GB)"
-        case .percentAndCPU: "RAM và CPU (72% · CPU 15%)"
-        case .iconOnly:      "Chỉ biểu tượng"
+        case .percent:       String(localized: "Phần trăm RAM (72%)")
+        case .used:          String(localized: "RAM đã dùng (11,5 GB)")
+        case .available:     String(localized: "RAM còn trống (4,5 GB)")
+        case .percentAndCPU: String(localized: "RAM và CPU (72% · CPU 15%)")
+        case .iconOnly:      String(localized: "Chỉ biểu tượng")
         }
     }
 }
@@ -185,8 +189,13 @@ final class MemoryMonitorViewModel {
     var livePressureLevel: MemoryPressureLevel = .normal
 
     // ── UI State ───────────────────────────────────────────────────────────
-    var pollingInterval: PollingInterval = .manual {
-        didSet { reschedulePolling() }
+    /// Auto-refresh of the main window. Saved in UserDefaults.
+    var pollingInterval = PollingInterval(rawValue: UserDefaults.standard.string(forKey: PollingInterval.defaultsKey) ?? "") ?? .manual {
+        didSet {
+            guard pollingInterval != oldValue else { return }
+            UserDefaults.standard.set(pollingInterval.rawValue, forKey: PollingInterval.defaultsKey)
+            reschedulePolling()
+        }
     }
     /// Re-entrancy guard only. Not shown anywhere: a refresh takes a few
     /// milliseconds, and toggling a shown flag twice per refresh made the
@@ -195,7 +204,7 @@ final class MemoryMonitorViewModel {
     var isCleaning: Bool = false
     var lastCleanResult: MemoryCleanResult?
     var lastRefresh: Date = .now
-    var statusMessage: String = "Sẵn sàng"
+    var statusMessage: String = String(localized: "Sẵn sàng")
     var lastError: String?
 
     // ── Process Tab State ──────────────────────────────────────────────────
@@ -203,9 +212,15 @@ final class MemoryMonitorViewModel {
     /// System processes left out of the list (macOS blocks reading them).
     var unreadableProcessCount: Int = 0
     var selectedProcessPID: Int32?
-    var groupByApp: Bool = true {
-        didSet { selectedProcessPID = nil }
+    /// "Theo ứng dụng" vs "Từng tiến trình". Saved in UserDefaults.
+    var groupByApp: Bool = UserDefaults.standard.object(forKey: MemoryMonitorViewModel.groupByAppKey) as? Bool ?? true {
+        didSet {
+            guard groupByApp != oldValue else { return }
+            UserDefaults.standard.set(groupByApp, forKey: Self.groupByAppKey)
+            selectedProcessPID = nil
+        }
     }
+    static let groupByAppKey = "groupByApp"
     /// Set by ProcessesTab while it is on screen. Per-process collection is the
     /// expensive part of a refresh, so it only runs while someone is looking.
     var isProcessesTabVisible: Bool = false {
@@ -263,7 +278,28 @@ final class MemoryMonitorViewModel {
     func setMainWindowOpen(_ open: Bool) {
         guard open != isMainWindowOpen else { return }
         isMainWindowOpen = open
+        applyActivationPolicy()
         if !open { scheduleMemoryTrim() }
+    }
+
+    /// Cài đặt → "Ẩn khỏi Dock khi đóng cửa sổ chính": with the window
+    /// closed the app lives only in the menu bar. Saved in UserDefaults.
+    var hidesDockIconWhenClosed = UserDefaults.standard.bool(forKey: MemoryMonitorViewModel.hideDockIconKey) {
+        didSet {
+            guard hidesDockIconWhenClosed != oldValue else { return }
+            UserDefaults.standard.set(hidesDockIconWhenClosed, forKey: Self.hideDockIconKey)
+            applyActivationPolicy()
+        }
+    }
+    static let hideDockIconKey = "hideDockIconWhenClosed"
+
+    /// Dock icon (.regular) while the main window is open or the option is
+    /// off; menu bar only (.accessory) while it is closed.
+    private func applyActivationPolicy() {
+        let policy: NSApplication.ActivationPolicy =
+            hidesDockIconWhenClosed && !isMainWindowOpen ? .accessory : .regular
+        guard NSApp.activationPolicy() != policy else { return }
+        NSApp.setActivationPolicy(policy)
     }
 
     /// Set by the menu bar panel while it is open.
@@ -377,7 +413,10 @@ final class MemoryMonitorViewModel {
         setupNotificationObservers()
         alertNotifier.resolveTarget = { [unowned self] pid in self.alertTarget(for: pid) }
         alertNotifier.onResponse = { [weak self] response in self?.handleNotificationResponse(response) }
+        insights.ignoredKeys = Set(ignoredApps.map(\.key))
         startBackgroundMonitor()
+        // A saved auto-refresh setting: didSet does not run for the initial value.
+        if pollingInterval != .manual { reschedulePolling() }
     }
 
     func tearDown() {
@@ -400,12 +439,18 @@ final class MemoryMonitorViewModel {
     /// the UI asks for confirmation first (see `pendingCleanAction`).
     func requestClean(_ action: MemoryCleanAction) {
         guard !isCleaning else { return }
-        let pressure = latestSnapshot?.pressureLevel ?? snapshot?.pressureLevel ?? livePressureLevel
-        if pressure == .normal || pressure == .unknown {
+        if cleanNeedsConfirmation {
             pendingCleanAction = action
         } else {
             cleanMemory(action)
         }
+    }
+
+    /// true while RAM is not short: cleaning then mostly empties caches
+    /// macOS fills again, so the UI asks before running it.
+    var cleanNeedsConfirmation: Bool {
+        let pressure = latestSnapshot?.pressureLevel ?? snapshot?.pressureLevel ?? livePressureLevel
+        return pressure == .normal || pressure == .unknown
     }
 
     func cleanMemory(_ action: MemoryCleanAction) {
@@ -413,22 +458,22 @@ final class MemoryMonitorViewModel {
         pendingCleanAction = nil
         isCleaning = true
         lastError = nil
-        statusMessage = "Đang chạy: \(action.title)…"
+        statusMessage = String(localized: "Đang chạy: \(action.title)…")
 
         Task {
             do {
                 let result = try await MemoryCleaner.execute(action)
                 self.lastCleanResult = result
                 let deltaStr = ByteFormatter.formatDelta(result.freeGainBytes)
-                self.statusMessage = "\(action.title) xong (RAM trống \(deltaStr)). macOS sẽ nạp lại bộ nhớ đệm sau vài giây, đó là bình thường."
+                self.statusMessage = String(localized: "\(action.title) xong (RAM trống \(deltaStr)). macOS sẽ nạp lại bộ nhớ đệm sau vài giây, đó là bình thường.")
                 self.isCleaning = false
                 self.refreshAll()
             } catch MemoryCleanError.cancelledByUser {
-                self.statusMessage = "Đã huỷ dọn RAM"
+                self.statusMessage = String(localized: "Đã huỷ dọn RAM")
                 self.isCleaning = false
             } catch {
                 self.lastError = error.localizedDescription
-                self.statusMessage = "Dọn RAM thất bại: \(error.localizedDescription)"
+                self.statusMessage = String(localized: "Dọn RAM thất bại: \(error.localizedDescription)")
                 self.isCleaning = false
             }
         }
@@ -446,23 +491,23 @@ final class MemoryMonitorViewModel {
 
     /// Why this process (or app group) cannot be quit from MacRAMMap, or nil if it can.
     func terminationBlockReason(for process: ProcessMemoryInfo) -> String? {
-        if process.pid <= 1 { return "Tiến trình hệ thống" }
+        if process.pid <= 1 { return String(localized: "Tiến trình hệ thống") }
         let ownPID = getpid()
         if process.pid == ownPID || process.memberPIDs.contains(ownPID) {
-            return "Đây là chính MacRAMMap"
+            return String(localized: "Đây là chính MacRAMMap")
         }
         if Self.protectedProcessNames.contains(process.name)
             || process.appName.map(Self.protectedProcessNames.contains) == true {
-            return "macOS cần tiến trình này. Thoát nó có thể làm máy treo hoặc đăng xuất."
+            return String(localized: "macOS cần tiến trình này. Thoát nó có thể làm máy treo hoặc đăng xuất.")
         }
         // Spotlight, WiFiAgent, sharingd…: launchd starts them again at once.
         // Apps shown in the Dock stay quittable, as they are from the Dock.
         if process.isMacOSComponent,
            NSRunningApplication(processIdentifier: process.pid)?.activationPolicy != .regular {
-            return "Thành phần của macOS: thoát xong sẽ tự chạy lại ngay, không giảm được RAM."
+            return String(localized: "Thành phần của macOS: thoát xong sẽ tự chạy lại ngay, không giảm được RAM.")
         }
         if process.user != NSUserName() {
-            return "Thuộc tài khoản \(process.user). Chỉ thoát được tiến trình của bạn."
+            return String(localized: "Thuộc tài khoản \(process.user). Chỉ thoát được tiến trình của bạn.")
         }
         return nil
     }
@@ -472,22 +517,25 @@ final class MemoryMonitorViewModel {
     /// can save documents first; their helper processes exit with them.
     func terminateProcess(_ process: ProcessMemoryInfo, force: Bool) {
         guard terminationBlockReason(for: process) == nil else { return }
-        let verb = force ? "Buộc thoát" : "Thoát"
         let label = process.displayName
         let footprint = ByteFormatter.format(process.physicalFootprint)
 
         if let failure = sendQuit(process, force: force) {
-            lastError = "\(verb) \(label) thất bại: \(failure)"
+            lastError = force
+                ? String(localized: "Buộc thoát \(label) thất bại: \(failure)")
+                : String(localized: "Thoát \(label) thất bại: \(failure)")
             statusMessage = lastError ?? ""
             return
         }
 
         lastError = nil
-        statusMessage = "Đang \(verb.lowercased()) \(label) (đang dùng \(footprint))…"
+        statusMessage = force
+            ? String(localized: "Đang buộc thoát \(label) (đang dùng \(footprint))…")
+            : String(localized: "Đang thoát \(label) (đang dùng \(footprint))…")
         if selectedProcessPID == process.pid {
             selectedProcessPID = nil
         }
-        forgetInsights(about: [process.pid])
+        forgetInsights(about: [process])
 
         // Give the process a moment to exit, then refresh twice so the
         // freed memory shows up in the counters.
@@ -503,8 +551,10 @@ final class MemoryMonitorViewModel {
             self.refreshAll(forceProcesses: true)
             let stillRunning = kill(process.pid, 0) == 0
             self.statusMessage = stillRunning
-                ? "\(label) vẫn đang chạy (có thể đang hỏi lưu tệp). Thử Buộc thoát nếu cần."
-                : "Đã \(verb.lowercased()) \(label), giải phóng khoảng \(footprint)"
+                ? String(localized: "\(label) vẫn đang chạy (có thể đang hỏi lưu tệp). Thử Buộc thoát nếu cần.")
+                : (force
+                    ? String(localized: "Đã buộc thoát \(label), giải phóng khoảng \(footprint)")
+                    : String(localized: "Đã thoát \(label), giải phóng khoảng \(footprint)"))
         }
     }
 
@@ -519,7 +569,7 @@ final class MemoryMonitorViewModel {
                 // Helpers normally die with the app; make sure on Force Quit.
                 for pid in members.dropFirst() { kill(pid, SIGKILL) }
             }
-            return sent ? nil : "ứng dụng không nhận lệnh"
+            return sent ? nil : String(localized: "ứng dụng không nhận lệnh")
         }
         var sent = false
         var failure: Int32 = 0
@@ -527,16 +577,27 @@ final class MemoryMonitorViewModel {
             if kill(pid, force ? SIGKILL : SIGTERM) == 0 { sent = true } else { failure = errno }
         }
         if sent { return nil }
-        return failure == EPERM ? "không có quyền" : String(cString: strerror(failure))
+        return failure == EPERM ? String(localized: "không có quyền") : String(cString: strerror(failure))
     }
 
-    /// Drops apps that were just quit from the lists on screen, without
-    /// waiting for the next process walk.
-    private func forgetInsights(about pids: Set<Int32>) {
+    /// Drops apps that were just quit (or are restarting) from the lists on
+    /// screen and from the insights engine, without waiting for the next
+    /// process walk. An app row covers its helper processes too: a leak is
+    /// often found in a helper.
+    private func forgetInsights(about rows: [ProcessMemoryInfo]) {
+        var pids = Set<Int32>()
+        for row in rows {
+            pids.insert(row.pid)
+            pids.formUnion(row.memberPIDs)
+        }
+        guard !pids.isEmpty else { return }
+        insights.forget(pids: pids)
         quitSuggestions.removeAll { pids.contains($0.group.pid) }
+        leakSuspects.removeAll { pids.contains($0.pid) }
         cpuHogs.removeAll { pids.contains($0.group.pid) }
         topCPUApps.removeAll { pids.contains($0.pid) }
-        appsBadgeCount = quitSuggestions.count + leakSuspects.count
+        let badge = quitSuggestions.count + leakSuspects.count
+        if appsBadgeCount != badge { appsBadgeCount = badge }
     }
 
     /// Quits several apps normally at once (the idle-app suggestions), then
@@ -547,14 +608,14 @@ final class MemoryMonitorViewModel {
             if sendQuit(app, force: false) == nil { sent.append(app) }
         }
         guard !sent.isEmpty else {
-            statusMessage = "Không thoát được ứng dụng nào."
+            statusMessage = String(localized: "Không thoát được ứng dụng nào.")
             return
         }
         let pids = Set(sent.map(\.pid))
         if let selected = selectedProcessPID, pids.contains(selected) { selectedProcessPID = nil }
-        forgetInsights(about: pids)
+        forgetInsights(about: sent)
         lastError = nil
-        statusMessage = "Đang thoát \(sent.count) ứng dụng…"
+        statusMessage = String(localized: "Đang thoát \(sent.count) ứng dụng…")
 
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.5))
@@ -565,11 +626,11 @@ final class MemoryMonitorViewModel {
             var parts: [String] = []
             if !exited.isEmpty {
                 let freed = exited.reduce(UInt64(0)) { $0 &+ $1.physicalFootprint }
-                parts.append("Đã thoát \(exited.count) ứng dụng, giải phóng khoảng \(ByteFormatter.format(freed)).")
+                parts.append(String(localized: "Đã thoát \(exited.count) ứng dụng, giải phóng khoảng \(ByteFormatter.format(freed))."))
             }
             if !running.isEmpty {
                 let names = running.map(\.displayName).joined(separator: ", ")
-                parts.append("\(names) vẫn đang chạy (có thể đang hỏi lưu tệp).")
+                parts.append(String(localized: "\(names) vẫn đang chạy (có thể đang hỏi lưu tệp)."))
             }
             self.statusMessage = parts.joined(separator: " ")
         }
@@ -583,7 +644,7 @@ final class MemoryMonitorViewModel {
         if let reason = terminationBlockReason(for: process) { return reason }
         guard process.appBundlePath != nil,
               NSRunningApplication(processIdentifier: process.pid)?.bundleURL != nil
-        else { return "Chỉ khởi động lại được ứng dụng, không phải tiến trình nền." }
+        else { return String(localized: "Chỉ khởi động lại được ứng dụng, không phải tiến trình nền.") }
         return nil
     }
 
@@ -607,13 +668,13 @@ final class MemoryMonitorViewModel {
         let label = process.displayName
         let before = process.physicalFootprint
         guard app.terminate() else {
-            statusMessage = "Không khởi động lại được \(label): ứng dụng không nhận lệnh thoát."
+            statusMessage = String(localized: "Không khởi động lại được \(label): ứng dụng không nhận lệnh thoát.")
             return
         }
         restartingPIDs.insert(pid)
-        forgetInsights(about: [pid])
+        forgetInsights(about: [process])
         lastError = nil
-        statusMessage = "Đang khởi động lại \(label)…"
+        statusMessage = String(localized: "Đang khởi động lại \(label)…")
 
         Task { @MainActor [weak self] in
             // The app may stop to ask about unsaved documents: wait up to 2 min.
@@ -625,13 +686,13 @@ final class MemoryMonitorViewModel {
             guard let self else { return }
             guard exited() else {
                 self.restartingPIDs.remove(pid)
-                self.statusMessage = "\(label) chưa thoát (có thể đang hỏi lưu tệp) nên chưa mở lại. Trả lời hộp thoại của nó rồi thử lại."
+                self.statusMessage = String(localized: "\(label) chưa thoát (có thể đang hỏi lưu tệp) nên chưa mở lại. Trả lời hộp thoại của nó rồi thử lại.")
                 return
             }
             let launch = await Self.launchInBackground(bundleURL)
             guard let newPID = launch.pid else {
                 self.restartingPIDs.remove(pid)
-                self.statusMessage = "Đã thoát \(label) nhưng không mở lại được: \(launch.error ?? "lỗi không rõ")"
+                self.statusMessage = String(localized: "Đã thoát \(label) nhưng không mở lại được: \(launch.error ?? String(localized: "lỗi không rõ"))")
                 return
             }
             // Let it start up, then measure what it uses now.
@@ -641,9 +702,9 @@ final class MemoryMonitorViewModel {
             let row = self.displayedProcesses.first { $0.pid == newPID || $0.memberPIDs.contains(newPID) }
             if self.selectedProcessPID == pid, let row { self.selectedProcessPID = row.pid }
             if let after = row?.physicalFootprint {
-                self.statusMessage = "Đã khởi động lại \(label): RAM \(ByteFormatter.format(before)) → \(ByteFormatter.format(after)) sau khi mở lại."
+                self.statusMessage = String(localized: "Đã khởi động lại \(label): RAM \(ByteFormatter.format(before)) → \(ByteFormatter.format(after)) sau khi mở lại.")
             } else {
-                self.statusMessage = "Đã khởi động lại \(label)."
+                self.statusMessage = String(localized: "Đã khởi động lại \(label).")
             }
         }
     }
@@ -667,6 +728,197 @@ final class MemoryMonitorViewModel {
         while isRefreshing { try? await Task.sleep(for: .milliseconds(100)) }
         refreshAll(forceProcesses: true)
         while isRefreshing { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    // MARK: - Ignore List
+
+    /// Apps the user chose to leave alone: no quit suggestion and no leak,
+    /// CPU or over-limit warning. Sorted by name, saved in UserDefaults.
+    private(set) var ignoredApps: [IgnoredApp] = IgnoreListStore.load()
+
+    /// A row's ignore-list key: its app's (a helper counts as its app), or
+    /// nil when it has no stable identity.
+    func ignoreKey(for row: ProcessMemoryInfo) -> String? {
+        IgnoreListStore.key(for: appRow(containing: row.pid) ?? row)
+    }
+
+    func isIgnored(_ row: ProcessMemoryInfo) -> Bool {
+        guard let key = ignoreKey(for: row) else { return false }
+        return ignoredApps.contains { $0.key == key }
+    }
+
+    func ignore(_ row: ProcessMemoryInfo) {
+        let app = appRow(containing: row.pid) ?? row
+        guard let key = IgnoreListStore.key(for: app),
+              !ignoredApps.contains(where: { $0.key == key })
+        else { return }
+        let name = IgnoreListStore.name(for: app)
+        ignoredApps.append(IgnoredApp(key: key, name: name))
+        ignoredAppsChanged()
+        statusMessage = String(localized: "Đã bỏ qua \(name): không gợi ý thoát hay cảnh báo về ứng dụng này nữa (Cài đặt → Danh sách bỏ qua).")
+    }
+
+    func unignore(_ row: ProcessMemoryInfo) {
+        if let key = ignoreKey(for: row) { unignore(key: key) }
+    }
+
+    func unignore(key: String) {
+        guard ignoredApps.contains(where: { $0.key == key }) else { return }
+        ignoredApps.removeAll { $0.key == key }
+        ignoredAppsChanged()
+    }
+
+    /// Adds an .app picked in Cài đặt.
+    func ignoreApp(at url: URL) {
+        let key = url.standardizedFileURL.path
+        guard !ignoredApps.contains(where: { $0.key == key }) else { return }
+        let name = (url.lastPathComponent as NSString).deletingPathExtension
+        ignoredApps.append(IgnoredApp(key: key, name: name))
+        ignoredAppsChanged()
+    }
+
+    private func ignoredAppsChanged() {
+        ignoredApps.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        IgnoreListStore.save(ignoredApps)
+        insights.ignoredKeys = Set(ignoredApps.map(\.key))
+        hasUnpublishedInsights = true
+        publishLatestToUI()
+    }
+
+    // MARK: - Snapshots & Export
+
+    /// The comparison shown as a sheet in the main window.
+    var snapshotComparison: SnapshotComparison?
+
+    /// Reads every process now and saves it with the system counters to a
+    /// .macrammap file the user picks.
+    func saveSnapshot() {
+        Task { @MainActor in
+            await refreshProcessesAndWait()
+            guard let current = currentSide(label: String(localized: "Bây giờ")) else {
+                statusMessage = String(localized: "Chưa có số liệu để lưu snapshot.")
+                return
+            }
+            let panel = NSSavePanel()
+            panel.title = String(localized: "Lưu snapshot bộ nhớ")
+            panel.allowedContentTypes = [.macRAMMapSnapshot]
+            panel.nameFieldStringValue = MemorySnapshotFile.suggestedFileName(for: current.date)
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            let file = MemorySnapshotFile(
+                createdAt: current.date,
+                machineModel: machineModel,
+                appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+                system: current.system,
+                processes: current.processes
+            )
+            do {
+                try file.encoded().write(to: url, options: .atomic)
+                statusMessage = String(localized: "Đã lưu snapshot \(url.lastPathComponent) (\(current.processes.count) tiến trình).")
+            } catch {
+                showError(String(localized: "Không lưu được snapshot"), error)
+            }
+        }
+    }
+
+    /// Asks for one snapshot (compared with now) or two (compared with each other).
+    func openSnapshotForComparison() {
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Chọn một snapshot để so với hiện tại, hoặc hai để so với nhau")
+        panel.allowedContentTypes = [.macRAMMapSnapshot]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        openSnapshots(panel.urls)
+    }
+
+    /// Opens .macrammap files (also double-clicked in Finder) and shows the comparison.
+    func openSnapshots(_ urls: [URL]) {
+        let sides: [SnapshotComparison.Side]
+        do {
+            sides = try urls.prefix(2).map { url in
+                let file = try MemorySnapshotFile.decode(Data(contentsOf: url))
+                return SnapshotComparison.Side(label: url.deletingPathExtension().lastPathComponent,
+                                               system: file.system, processes: file.processes)
+            }
+        } catch {
+            showError(String(localized: "Không mở được snapshot"), error)
+            return
+        }
+        showMainWindow()
+        if sides.count == 2 {
+            snapshotComparison = SnapshotComparison(before: sides[0], after: sides[1])
+            return
+        }
+        guard let saved = sides.first else { return }
+        Task { @MainActor in
+            await refreshProcessesAndWait()
+            guard let now = currentSide(label: String(localized: "Bây giờ")) else { return }
+            snapshotComparison = SnapshotComparison(before: saved, after: now)
+        }
+    }
+
+    /// Replaces the newer side of the comparison shown with another file.
+    func compareWithAnotherFile() {
+        guard let shown = snapshotComparison else { return }
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Chọn snapshot để so với “\(shown.before.label)”")
+        panel.allowedContentTypes = [.macRAMMapSnapshot]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let file = try MemorySnapshotFile.decode(Data(contentsOf: url))
+            let other = SnapshotComparison.Side(label: url.deletingPathExtension().lastPathComponent,
+                                                system: file.system, processes: file.processes)
+            snapshotComparison = SnapshotComparison(before: shown.before, after: other)
+        } catch {
+            showError(String(localized: "Không mở được snapshot"), error)
+        }
+    }
+
+    /// Saves every process (fresh) as CSV.
+    func exportProcessesCSV() {
+        Task { @MainActor in
+            await refreshProcessesAndWait()
+            let rows = processes
+            guard !rows.isEmpty else { return }
+            let panel = NSSavePanel()
+            panel.title = String(localized: "Xuất danh sách tiến trình")
+            panel.allowedContentTypes = [.commaSeparatedText]
+            panel.nameFieldStringValue = MemorySnapshotFile.suggestedFileName(
+                for: Date(), extension: "csv", prefix: String(localized: "MacRAMMap tiến trình"))
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            do {
+                try ProcessCSVExporter.data(for: rows).write(to: url, options: .atomic)
+                statusMessage = String(localized: "Đã xuất \(rows.count) tiến trình ra \(url.lastPathComponent).")
+            } catch {
+                showError(String(localized: "Không xuất được CSV"), error)
+            }
+        }
+    }
+
+    private func currentSide(label: String) -> SnapshotComparison.Side? {
+        guard let system = latestSnapshot ?? snapshot, !processes.isEmpty else { return nil }
+        return SnapshotComparison.Side(label: label, system: system, processes: processes)
+    }
+
+    /// File errors as an alert: the status bar may not be on screen.
+    private func showError(_ title: String, _ error: Error) {
+        lastError = error.localizedDescription
+        statusMessage = "\(title): \(error.localizedDescription)"
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+
+    // MARK: - Child Processes (Inspector)
+
+    /// The processes inside an app row, biggest first.
+    func memberProcesses(of row: ProcessMemoryInfo) -> [ProcessMemoryInfo] {
+        guard row.isGroup else { return [] }
+        let members = Set(row.memberPIDs)
+        return processes
+            .filter { members.contains($0.pid) }
+            .sorted { $0.physicalFootprint > $1.physicalFootprint }
     }
 
     // MARK: - Memory History (Inspector)
@@ -758,13 +1010,13 @@ final class MemoryMonitorViewModel {
                     }
                     self.lastProcessCollection = payload.snapshot.timestamp
                     self.ingestInsights(payload.processes, groups: self.groupedProcesses, at: payload.snapshot.timestamp)
-                    self.setStatus("Đã cập nhật \(payload.processes.count) tiến trình")
+                    self.setStatus(String(localized: "Đã cập nhật \(payload.processes.count) tiến trình"))
                 } else {
-                    self.setStatus("Đã cập nhật số liệu bộ nhớ")
+                    self.setStatus(String(localized: "Đã cập nhật số liệu bộ nhớ"))
                 }
             } catch {
                 self.lastError = error.localizedDescription
-                self.statusMessage = "Lỗi: \(error.localizedDescription)"
+                self.statusMessage = String(localized: "Lỗi: \(error.localizedDescription)")
             }
             self.isRefreshing = false
         }
@@ -821,7 +1073,8 @@ final class MemoryMonitorViewModel {
                         topApps: Array(self.insights.latestGroups.prefix(8)),
                         leaks: self.insights.leakSuspects,
                         hogs: self.insights.cpuHogs,
-                        disk: self.diskStatus
+                        disk: self.diskStatus,
+                        ignoredKeys: self.insights.ignoredKeys
                     )
                 } catch {
                     // Transient sysctl/Mach failure — try again next tick.
@@ -980,6 +1233,10 @@ final class MemoryMonitorViewModel {
             case .used:
                 // One decimal: the menu bar has little room ("11,5 GB").
                 text = "\(ByteFormatter.number(Double(s.usedBytes) / 1_073_741_824, decimals: 1)) GB"
+            case .available:
+                // What is left of installed RAM by the same measure as "used".
+                let available = s.totalPhysicalMemory > s.usedBytes ? s.totalPhysicalMemory - s.usedBytes : 0
+                text = "\(ByteFormatter.number(Double(available) / 1_073_741_824, decimals: 1)) GB"
             case .percentAndCPU:
                 // Whole-machine load, all cores together (0–100%).
                 let cpu = latestCPULoad.map { "\(Int(($0.total * 100).rounded()))%" } ?? "–"
@@ -1121,7 +1378,10 @@ final class MemoryMonitorViewModel {
             (.actionCleanAllRAM,              { $0.requestClean(.cleanAll) }),
             (.actionPurgeFileCache,           { $0.requestClean(.purgeFileCache) }),
             (.actionSimulatePressure,         { $0.requestClean(.simulatePressureWarning) }),
-            (.actionSimulateCriticalPressure, { $0.requestClean(.simulatePressureCritical) })
+            (.actionSimulateCriticalPressure, { $0.requestClean(.simulatePressureCritical) }),
+            (.actionSaveSnapshot,             { $0.saveSnapshot() }),
+            (.actionOpenSnapshot,             { $0.openSnapshotForComparison() }),
+            (.actionExportCSV,                { $0.exportProcessesCSV() })
         ]
 
         notificationObservers = pairs.map { name, handler in
@@ -1140,6 +1400,13 @@ final class MemoryMonitorViewModel {
                 MainActor.assumeIsolated { self?.updatePowerState() }
             })
         }
+        // .macrammap files opened from Finder (AppDelegate).
+        notificationObservers.append(center.addObserver(
+            forName: .openSnapshotFiles, object: nil, queue: .main
+        ) { [weak self] note in
+            let urls = note.userInfo?["urls"] as? [URL] ?? []
+            MainActor.assumeIsolated { self?.openSnapshots(urls) }
+        })
         // Keep the last minutes of history when the app quits.
         notificationObservers.append(center.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main

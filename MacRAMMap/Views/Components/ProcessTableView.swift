@@ -5,7 +5,7 @@
 //  AppKit NSTableView wrapped for SwiftUI. Handles hundreds of rows smoothly,
 //  native sorting and keyboard navigation, plus:
 //    • app icons in the name column
-//    • right-click a row  → Thoát / Buộc thoát / Khởi động lại / Hiện trong Finder / Sao chép
+//    • right-click a row  → Thoát / Buộc thoát / Khởi động lại / Bỏ qua / Hiện trong Finder / Sao chép
 //    • right-click header → show or hide columns (remembered between launches)
 //
 
@@ -24,39 +24,43 @@ struct ProcessTableView: NSViewRepresentable {
     /// Why a row cannot be restarted (nil = it can).
     var restartBlockReason: (ProcessMemoryInfo) -> String? = { _ in "" }
     var onRestart: (ProcessMemoryInfo) -> Void = { _ in }
+    /// The app a row belongs to on the ignore list and whether it is on it,
+    /// or nil when the row cannot go on the list.
+    var ignoreTarget: (ProcessMemoryInfo) -> (name: String, ignored: Bool)? = { _ in nil }
+    var onToggleIgnore: (ProcessMemoryInfo) -> Void = { _ in }
 
     enum ColumnID: String, CaseIterable {
         case name, footprint, cpu, compressed, resident, wired, `private`, shared, purgeable, pid, user
 
         var title: String {
             switch self {
-            case .name:       "Tên"
-            case .footprint:  "Bộ nhớ"
+            case .name:       String(localized: "Tên")
+            case .footprint:  String(localized: "Bộ nhớ")
             case .cpu:        "% CPU"
-            case .compressed: "Đã nén"
-            case .resident:   "Thường trú"
-            case .wired:      "Cố định"
-            case .private:    "Riêng"
-            case .shared:     "Dùng chung"
-            case .purgeable:  "Có thể huỷ"
+            case .compressed: String(localized: "Đã nén")
+            case .resident:   String(localized: "Thường trú")
+            case .wired:      String(localized: "Cố định")
+            case .private:    String(localized: "Riêng")
+            case .shared:     String(localized: "Dùng chung")
+            case .purgeable:  String(localized: "Có thể huỷ")
             case .pid:        "PID"
-            case .user:       "Người dùng"
+            case .user:       String(localized: "Người dùng")
             }
         }
 
         var headerHelp: String {
             switch self {
-            case .name:       "Tên ứng dụng hoặc tiến trình. Số trong ngoặc là số tiến trình được gộp."
-            case .footprint:  "Bộ nhớ thực sự thuộc về tiến trình (physical footprint), giống cột Bộ nhớ trong Activity Monitor."
-            case .cpu:        "CPU dùng từ lần cập nhật trước, tính theo một nhân: 100% là một nhân chạy hết công suất. Giống cột % CPU trong Activity Monitor."
-            case .compressed: "Phần bộ nhớ của tiến trình đang bị nén. Thường không đọc được do macOS chặn (SIP)."
-            case .resident:   "Số trang đang nằm trong RAM, gồm cả phần dùng chung với tiến trình khác."
-            case .wired:      "Bộ nhớ cố định, không thể nén hay chuyển ra ổ đĩa."
-            case .private:    "Bộ nhớ riêng của tiến trình. Thường không đọc được do macOS chặn (SIP)."
-            case .shared:     "Bộ nhớ ánh xạ từ tệp, có thể dùng chung. Thường không đọc được do macOS chặn (SIP)."
-            case .purgeable:  "Bộ nhớ đệm mà ứng dụng cho phép macOS huỷ khi cần."
-            case .pid:        "Mã số tiến trình."
-            case .user:       "Tài khoản chạy tiến trình."
+            case .name:       String(localized: "Tên ứng dụng hoặc tiến trình. Số trong ngoặc là số tiến trình được gộp.")
+            case .footprint:  String(localized: "Bộ nhớ thực sự thuộc về tiến trình (physical footprint), giống cột Bộ nhớ trong Activity Monitor.")
+            case .cpu:        String(localized: "CPU dùng từ lần cập nhật trước, tính theo một nhân: 100% là một nhân chạy hết công suất. Giống cột % CPU trong Activity Monitor.")
+            case .compressed: String(localized: "Phần bộ nhớ của tiến trình đang bị nén. Thường không đọc được do macOS chặn (SIP).")
+            case .resident:   String(localized: "Số trang đang nằm trong RAM, gồm cả phần dùng chung với tiến trình khác.")
+            case .wired:      String(localized: "Bộ nhớ cố định, không thể nén hay chuyển ra ổ đĩa.")
+            case .private:    String(localized: "Bộ nhớ riêng của tiến trình. Thường không đọc được do macOS chặn (SIP).")
+            case .shared:     String(localized: "Bộ nhớ ánh xạ từ tệp, có thể dùng chung. Thường không đọc được do macOS chặn (SIP).")
+            case .purgeable:  String(localized: "Bộ nhớ đệm mà ứng dụng cho phép macOS huỷ khi cần.")
+            case .pid:        String(localized: "Mã số tiến trình.")
+            case .user:       String(localized: "Tài khoản chạy tiến trình.")
             }
         }
 
@@ -338,10 +342,10 @@ struct ProcessTableView: NSViewRepresentable {
                     cell.imageView?.contentTintColor = .tertiaryLabelColor
                 }
                 var title = proc.isGroup ? "\(proc.displayName) (\(proc.memberCount))" : proc.name
-                var tip = proc.isGroup ? "\(proc.displayName): gộp \(proc.memberCount) tiến trình" : proc.name
+                var tip = proc.isGroup ? String(localized: "\(proc.displayName): gộp \(proc.memberCount) tiến trình") : proc.name
                 if flaggedPIDs.contains(proc.pid) {
                     title = "⚠︎ " + title
-                    tip += "\nRAM tăng liên tục, có thể bị rò rỉ bộ nhớ."
+                    tip += String(localized: "\nRAM tăng liên tục, có thể bị rò rỉ bộ nhớ.")
                     textField.textColor = .systemOrange
                 }
                 textField.stringValue = title
@@ -381,7 +385,7 @@ struct ProcessTableView: NSViewRepresentable {
             if bytes == 0 {
                 textField.stringValue = "—"
                 textField.textColor = .tertiaryLabelColor
-                cell.toolTip = restricted ? "Không đọc được: macOS chặn (SIP)" : nil
+                cell.toolTip = restricted ? String(localized: "Không đọc được: macOS chặn (SIP)") : nil
             } else {
                 textField.stringValue = ByteFormatter.format(bytes)
                 cell.toolTip = ByteFormatter.tooltip(bytes)
@@ -400,7 +404,7 @@ struct ProcessTableView: NSViewRepresentable {
         }
 
         private func buildHeaderMenu(_ menu: NSMenu) {
-            let title = NSMenuItem(title: "Hiện cột", action: nil, keyEquivalent: "")
+            let title = NSMenuItem(title: String(localized: "Hiện cột"), action: nil, keyEquivalent: "")
             title.isEnabled = false
             menu.addItem(title)
             for colID in ColumnID.allCases where colID != .name {
@@ -413,7 +417,7 @@ struct ProcessTableView: NSViewRepresentable {
                 menu.addItem(item)
             }
             menu.addItem(.separator())
-            let reset = NSMenuItem(title: "Khôi phục mặc định", action: #selector(resetColumns), keyEquivalent: "")
+            let reset = NSMenuItem(title: String(localized: "Khôi phục mặc định"), action: #selector(resetColumns), keyEquivalent: "")
             reset.target = self
             menu.addItem(reset)
         }
@@ -444,38 +448,50 @@ struct ProcessTableView: NSViewRepresentable {
             let blocked = parent.blockReason(proc)
             let name = proc.displayName
 
-            let quit = NSMenuItem(title: "Thoát “\(name)”", action: #selector(quitClicked), keyEquivalent: "")
+            let quit = NSMenuItem(title: String(localized: "Thoát “\(name)”"), action: #selector(quitClicked), keyEquivalent: "")
             quit.target = self
             quit.isEnabled = blocked == nil
             quit.toolTip = blocked
             menu.addItem(quit)
 
-            let force = NSMenuItem(title: "Buộc thoát “\(name)”…", action: #selector(forceQuitClicked), keyEquivalent: "")
+            let force = NSMenuItem(title: String(localized: "Buộc thoát “\(name)”…"), action: #selector(forceQuitClicked), keyEquivalent: "")
             force.target = self
             force.isEnabled = blocked == nil
             force.toolTip = blocked
             menu.addItem(force)
 
             if parent.restartBlockReason(proc) == nil {
-                let restart = NSMenuItem(title: "Khởi động lại “\(name)”", action: #selector(restartClicked), keyEquivalent: "")
+                let restart = NSMenuItem(title: String(localized: "Khởi động lại “\(name)”"), action: #selector(restartClicked), keyEquivalent: "")
                 restart.target = self
-                restart.toolTip = "Thoát bình thường rồi tự mở lại, để lấy lại phần RAM ứng dụng tích tụ khi chạy lâu."
+                restart.toolTip = String(localized: "Thoát bình thường rồi tự mở lại, để lấy lại phần RAM ứng dụng tích tụ khi chạy lâu.")
                 menu.addItem(restart)
+            }
+
+            if let target = parent.ignoreTarget(proc) {
+                let title = target.ignored
+                    ? String(localized: "Thôi bỏ qua “\(target.name)”")
+                    : String(localized: "Bỏ qua “\(target.name)” trong gợi ý và cảnh báo")
+                let item = NSMenuItem(title: title, action: #selector(toggleIgnoreClicked), keyEquivalent: "")
+                item.target = self
+                item.toolTip = target.ignored
+                    ? String(localized: "MacRAMMap sẽ lại gợi ý thoát và cảnh báo về ứng dụng này.")
+                    : String(localized: "Không gợi ý thoát, không báo RAM tăng liên tục, ngốn CPU hay vượt ngưỡng cho ứng dụng này nữa.")
+                menu.addItem(item)
             }
 
             menu.addItem(.separator())
 
             if Self.revealURL(for: proc) != nil {
-                let reveal = NSMenuItem(title: "Hiện trong Finder", action: #selector(revealClicked), keyEquivalent: "")
+                let reveal = NSMenuItem(title: String(localized: "Hiện trong Finder"), action: #selector(revealClicked), keyEquivalent: "")
                 reveal.target = self
                 menu.addItem(reveal)
             }
 
-            let copyName = NSMenuItem(title: "Sao chép tên", action: #selector(copyNameClicked), keyEquivalent: "")
+            let copyName = NSMenuItem(title: String(localized: "Sao chép tên"), action: #selector(copyNameClicked), keyEquivalent: "")
             copyName.target = self
             menu.addItem(copyName)
 
-            let copyPID = NSMenuItem(title: "Sao chép PID", action: #selector(copyPIDClicked), keyEquivalent: "")
+            let copyPID = NSMenuItem(title: String(localized: "Sao chép PID"), action: #selector(copyPIDClicked), keyEquivalent: "")
             copyPID.target = self
             menu.addItem(copyPID)
         }
@@ -489,10 +505,10 @@ struct ProcessTableView: NSViewRepresentable {
             guard let proc = clickedProcess else { return }
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Buộc thoát “\(proc.displayName)”?"
-            alert.informativeText = "Ứng dụng sẽ bị đóng ngay lập tức. Mọi dữ liệu chưa lưu sẽ bị mất."
-            alert.addButton(withTitle: "Buộc thoát")
-            alert.addButton(withTitle: "Huỷ")
+            alert.messageText = String(localized: "Buộc thoát “\(proc.displayName)”?")
+            alert.informativeText = String(localized: "Ứng dụng sẽ bị đóng ngay lập tức. Mọi dữ liệu chưa lưu sẽ bị mất.")
+            alert.addButton(withTitle: String(localized: "Buộc thoát"))
+            alert.addButton(withTitle: String(localized: "Huỷ"))
             alert.buttons.first?.hasDestructiveAction = true
             if alert.runModal() == .alertFirstButtonReturn {
                 parent.onTerminate(proc, true)
@@ -502,6 +518,11 @@ struct ProcessTableView: NSViewRepresentable {
         @objc private func restartClicked() {
             guard let proc = clickedProcess else { return }
             parent.onRestart(proc)
+        }
+
+        @objc private func toggleIgnoreClicked() {
+            guard let proc = clickedProcess else { return }
+            parent.onToggleIgnore(proc)
         }
 
         @objc private func revealClicked() {
