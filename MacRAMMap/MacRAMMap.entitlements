@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  App Sandbox DISABLED — required for:
+	  • task_for_pid() to inspect other processes' Mach tasks
+	  • proc_listallpids / proc_pid_rusage / proc_pidinfo
+	  • mach_vm_region_recurse for VM region walking
+	  • sysctl calls for swap, pressure, and hardware info
+	  • XPC communication with the Privileged Helper Tool
+	-->
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+
+
+	<!--
+	  Disable library validation so the Privileged Helper Tool
+	  (signed separately) can be loaded via XPC.
+	-->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

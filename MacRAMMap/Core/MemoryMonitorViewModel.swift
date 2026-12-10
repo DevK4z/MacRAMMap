@@ -1,0 +1,1150 @@
+//
+//  MemoryMonitorViewModel.swift
+//  MacRAMMap
+//
+//  Central state coordinator for MacRAMMap.
+//  All Mach/libproc polling is executed off the main thread in a dedicated
+//  background actor so the SwiftUI/AppKit UI stays at 60/120fps.
+//
+
+import Foundation
+import SwiftUI
+import AppKit
+import Observation
+
+// MARK: - Supporting Types
+
+enum PollingInterval: String, CaseIterable, Identifiable, Sendable {
+    case manual      = "Manual"
+    case twoSeconds  = "2s"
+    case fiveSeconds = "5s"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .manual:      "Thủ công"
+        case .twoSeconds:  "2 giây"
+        case .fiveSeconds: "5 giây"
+        }
+    }
+
+    var seconds: TimeInterval? {
+        switch self {
+        case .manual:      nil
+        case .twoSeconds:  2.0
+        case .fiveSeconds: 5.0
+        }
+    }
+}
+
+struct VMActivitySample: Identifiable, Sendable {
+    let id = UUID()
+    let timestamp: Date
+    let pageinsPerSecond: Double
+    let pageoutsPerSecond: Double
+    let compressionsPerSecond: Double
+    let decompressionsPerSecond: Double
+    let swapinsPerSecond: Double
+    let swapoutsPerSecond: Double
+    let zeroFillsPerSecond: Double
+    let faultsPerSecond: Double
+    let pressureLevel: MemoryPressureLevel
+}
+
+/// The menu bar icon's content: the text after the icon ("72%", "11,5 GB",
+/// "72% · CPU 15%", or nil for the icon alone) and whether to show the
+/// warning symbol.
+struct MenuBarStatus: Equatable, Sendable {
+    let text: String?
+    let isUnderPressure: Bool
+}
+
+/// What the menu bar shows next to its icon (Cài đặt → Thanh menu).
+enum MenuBarStyle: String, CaseIterable, Identifiable, Sendable {
+    case percent, used, percentAndCPU, iconOnly
+
+    static let defaultsKey = "menuBarStyle"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .percent:       "Phần trăm RAM (72%)"
+        case .used:          "RAM đã dùng (11,5 GB)"
+        case .percentAndCPU: "RAM và CPU (72% · CPU 15%)"
+        case .iconOnly:      "Chỉ biểu tượng"
+        }
+    }
+}
+
+struct PressureEvent: Identifiable, Sendable {
+    let id = UUID()
+    let timestamp: Date
+    let level: MemoryPressureLevel
+    let source: String
+}
+
+// MARK: - Background Telemetry Actor
+
+/// Dedicated background actor that executes blocking Mach / libproc / sysctl calls
+/// off the main actor.
+actor TelemetryCollectorActor {
+    struct TelemetryPayload: Sendable {
+        let snapshot: SystemMemorySnapshot
+        let processes: [ProcessMemoryInfo]
+        /// Running processes owned by root / system accounts, which macOS
+        /// does not let a normal app read.
+        let unreadableProcessCount: Int
+    }
+
+    func collectSystemAndProcesses(includeProcesses: Bool) throws -> TelemetryPayload {
+        let snapshot = try SystemMemoryCollector.captureSnapshot()
+        let collected = includeProcesses
+            ? ProcessMemoryCollector.collectAllCounted()
+            : (processes: [], unreadableCount: 0)
+        return TelemetryPayload(
+            snapshot: snapshot,
+            processes: includeProcesses ? withCPUPercent(collected.processes) : [],
+            unreadableProcessCount: collected.unreadableCount
+        )
+    }
+
+    func collectSystemOnly() throws -> SystemMemorySnapshot {
+        try SystemMemoryCollector.captureSnapshot()
+    }
+
+    func collectDiskStatus() -> DiskStatus? {
+        SystemMemoryCollector.getStartupDiskStatus()
+    }
+
+    // ── Per-process CPU % ──────────────────────────────────────────────────
+    // Each walk reads every process's total CPU time; the use in between is
+    // the difference over the time elapsed. Kept here because the window's
+    // refreshes and the background monitor both walk through this actor.
+
+    private var lastCPUByPID: [Int32: UInt64] = [:]
+    private var lastPercentByPID: [Int32: Double] = [:]
+    private var lastCPUSample: UInt64 = 0
+
+    private func withCPUPercent(_ processes: [ProcessMemoryInfo]) -> [ProcessMemoryInfo] {
+        // Uptime clock: stops during sleep, as process CPU time does.
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let elapsed = lastCPUSample == 0 ? 0 : Double(now &- lastCPUSample)
+        // Two walks moments apart (Quit refreshes twice) measure too short a
+        // slice to mean anything: show the previous figures then.
+        let measure = elapsed >= 1_000_000_000
+
+        var result = processes
+        var cpuByPID = [Int32: UInt64](minimumCapacity: processes.count)
+        var percentByPID = [Int32: Double](minimumCapacity: processes.count)
+        for i in result.indices {
+            let pid = result[i].pid
+            let cpu = result[i].cpuTimeNanos
+            cpuByPID[pid] = cpu
+            let percent: Double
+            if measure {
+                if let before = lastCPUByPID[pid], cpu >= before {
+                    percent = Double(cpu - before) / elapsed * 100
+                } else {
+                    percent = 0   // started since the last walk
+                }
+            } else {
+                percent = lastPercentByPID[pid] ?? 0
+            }
+            percentByPID[pid] = percent
+            result[i].cpuPercent = percent
+        }
+        if measure || lastCPUSample == 0 {
+            lastCPUByPID = cpuByPID
+            lastPercentByPID = percentByPID
+            lastCPUSample = now
+        }
+        return result
+    }
+}
+
+// MARK: - ViewModel
+
+@Observable
+@MainActor
+final class MemoryMonitorViewModel {
+
+    // ── Telemetry State ────────────────────────────────────────────────────
+    var snapshot: SystemMemorySnapshot?
+    var previousSnapshot: SystemMemorySnapshot?
+    var processes: [ProcessMemoryInfo] = [] {
+        didSet { groupedProcesses = ProcessMemoryCollector.groupByApp(processes) }
+    }
+    /// `processes` folded by .app bundle (Chrome + helpers → one row). Cached
+    /// here because grouping does a few syscalls and views read it often.
+    private(set) var groupedProcesses: [ProcessMemoryInfo] = []
+    var rates: VMActivityRates = .zero
+    var activityHistory: [VMActivitySample] = []
+    var pressureEvents: [PressureEvent] = []
+    var livePressureLevel: MemoryPressureLevel = .normal
+
+    // ── UI State ───────────────────────────────────────────────────────────
+    var pollingInterval: PollingInterval = .manual {
+        didSet { reschedulePolling() }
+    }
+    /// Re-entrancy guard only. Not shown anywhere: a refresh takes a few
+    /// milliseconds, and toggling a shown flag twice per refresh made the
+    /// toolbar lay itself out again every time.
+    @ObservationIgnored private(set) var isRefreshing: Bool = false
+    var isCleaning: Bool = false
+    var lastCleanResult: MemoryCleanResult?
+    var lastRefresh: Date = .now
+    var statusMessage: String = "Sẵn sàng"
+    var lastError: String?
+
+    // ── Process Tab State ──────────────────────────────────────────────────
+    var processSearchText: String = ""
+    /// System processes left out of the list (macOS blocks reading them).
+    var unreadableProcessCount: Int = 0
+    var selectedProcessPID: Int32?
+    var groupByApp: Bool = true {
+        didSet { selectedProcessPID = nil }
+    }
+    /// Set by ProcessesTab while it is on screen. Per-process collection is the
+    /// expensive part of a refresh, so it only runs while someone is looking.
+    var isProcessesTabVisible: Bool = false {
+        didSet {
+            if isProcessesTabVisible && !oldValue,
+               lastProcessCollection.map({ Date().timeIntervalSince($0) > 3 }) ?? true {
+                refreshAll()
+            }
+        }
+    }
+    @ObservationIgnored private var lastProcessCollection: Date?
+
+    // ── Insights / Menu Bar / Alerts ───────────────────────────────────────
+    /// Latest counters for the views. The background monitor reads new ones
+    /// every 5 s, but they are only copied here while a window or the menu
+    /// bar panel is on screen (see `isMainWindowVisible`): SwiftUI keeps
+    /// laying out hidden and even closed windows whenever their data changes.
+    private(set) var liveSnapshot: SystemMemorySnapshot?
+    /// true once the first snapshot has arrived (the Overview shows a spinner until then).
+    private(set) var hasSnapshot = false
+    /// What the menu bar icon shows. Assigned only when it changes, so the
+    /// status item is not redrawn every 5 s for the same number.
+    private(set) var menuBarStatus = MenuBarStatus(text: nil, isUnderPressure: false)
+    /// What the menu bar shows next to its icon. Saved in UserDefaults.
+    var menuBarStyle = MenuBarStyle(rawValue: UserDefaults.standard.string(forKey: MenuBarStyle.defaultsKey) ?? "") ?? .percent {
+        didSet {
+            guard menuBarStyle != oldValue else { return }
+            UserDefaults.standard.set(menuBarStyle.rawValue, forKey: MenuBarStyle.defaultsKey)
+            updateMenuBarStatus()
+        }
+    }
+    /// Apps being restarted (their PID before the restart), for the buttons'
+    /// busy state.
+    private(set) var restartingPIDs: Set<Int32> = []
+    /// Screen the main window should switch to (a notification was clicked).
+    /// ContentView applies it and sets it back to nil.
+    var requestedScreen: ContentView.Screen?
+    var quitSuggestions: [QuitSuggestion] = []
+    var leakSuspects: [LeakSuspect] = []
+    var topApps: [ProcessMemoryInfo] = []
+    /// Number on the sidebar's "Ứng dụng" item.
+    private(set) var appsBadgeCount = 0
+    var leakSuspectPIDs: Set<Int32> { Set(leakSuspects.map(\.pid)) }
+
+    /// Set by the main window while it can be seen (open, not minimised, not
+    /// fully covered, on the current Space).
+    @ObservationIgnored var isMainWindowVisible = false {
+        didSet { if isMainWindowVisible != oldValue { uiVisibilityChanged() } }
+    }
+    /// false while the main window is closed. SwiftUI keeps a closed
+    /// window's whole view tree, so ContentView drops its pages then and
+    /// builds them again when the window is shown.
+    private(set) var isMainWindowOpen = true
+
+    func setMainWindowOpen(_ open: Bool) {
+        guard open != isMainWindowOpen else { return }
+        isMainWindowOpen = open
+        if !open { scheduleMemoryTrim() }
+    }
+
+    /// Set by the menu bar panel while it is open.
+    @ObservationIgnored var isMenuPanelVisible = false {
+        didSet { if isMenuPanelVisible != oldValue { uiVisibilityChanged() } }
+    }
+    private var isAnyUIVisible: Bool { isMainWindowVisible || isMenuPanelVisible }
+
+    /// Newest snapshot, kept even while no view shows it: alerts and the
+    /// menu bar icon always use it.
+    @ObservationIgnored private var latestSnapshot: SystemMemorySnapshot?
+    /// Insights computed while nothing was on screen, not yet shown.
+    @ObservationIgnored private var hasUnpublishedInsights = false
+    var notificationsEnabled: Bool {
+        get { notificationsEnabledStorage }
+        set { notificationsEnabledStorage = newValue; alertNotifier.isEnabled = newValue }
+    }
+    private var notificationsEnabledStorage: Bool
+
+    /// A clean the user asked for while RAM is not under pressure; ContentView
+    /// asks for confirmation before running it.
+    var pendingCleanAction: MemoryCleanAction?
+
+    // ── Performance ────────────────────────────────────────────────────────
+    /// Whole-machine CPU load between the last two snapshots, for the views.
+    private(set) var liveCPULoad: CPULoad?
+    @ObservationIgnored private var latestCPULoad: CPULoad?
+    private(set) var thermalState = ProcessInfo.processInfo.thermalState
+    private(set) var isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// Startup disk free space, read every 2 minutes.
+    private(set) var diskStatus: DiskStatus?
+    let bootTime = SystemMemoryCollector.getBootTime()
+    var cpuHogs: [CPUHog] = []
+    /// Apps using the most CPU at the last process walk, busiest first.
+    private(set) var topCPUApps: [ProcessMemoryInfo] = []
+    /// The 24-hour history, copied from the store while a window is visible
+    /// (at most once a minute: one sample a minute).
+    private(set) var historySamples: [HistorySample] = []
+    /// Number on the sidebar's "Hiệu năng" item: checks that found a problem.
+    private(set) var performanceIssueCount = 0
+    /// Set by PerformanceTab while it is on screen: per-app CPU is then
+    /// measured every 10 s instead of every 30 s.
+    @ObservationIgnored var isPerformanceTabVisible = false {
+        didSet {
+            guard isPerformanceTabVisible, !oldValue else { return }
+            if lastProcessCollection.map({ Date().timeIntervalSince($0) > 3 }) ?? true {
+                refreshAll(forceProcesses: true)
+            }
+        }
+    }
+    @ObservationIgnored private var publishedHistoryVersion = -1
+    private let history = MemoryHistoryStore()
+
+    // ── Hardware Metadata (cached once) ────────────────────────────────────
+    let machineModel: String
+    let activeCPUs: Int
+    let pageSize: UInt64
+    /// Installed RAM. A constant, so views that only need it do not have to
+    /// read (and be redrawn with) every new snapshot.
+    let totalPhysicalMemory: UInt64
+
+    // ── Private Infrastructure ─────────────────────────────────────────────
+    private let collector = TelemetryCollectorActor()
+    private var pollingTask: Task<Void, Never>?
+    private var pressureSource: DispatchSourceMemoryPressure?
+    private var notificationObservers: [NSObjectProtocol] = []
+    private let maxHistoryCount = 60
+    private let insights = MemoryInsightsEngine()
+    private let alertNotifier = MemoryAlertNotifier()
+    private var backgroundMonitorTask: Task<Void, Never>?
+
+    /// Rows the Processes table shows: grouped by app or one row per process.
+    var displayedProcesses: [ProcessMemoryInfo] {
+        groupByApp ? groupedProcesses : processes
+    }
+
+    var selectedProcess: ProcessMemoryInfo? {
+        guard let pid = selectedProcessPID else { return nil }
+        return displayedProcesses.first { $0.pid == pid }
+    }
+
+    var filteredProcesses: [ProcessMemoryInfo] {
+        let query = processSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return displayedProcesses }
+        return displayedProcesses.filter { proc in
+            proc.displayName.localizedCaseInsensitiveContains(query)
+                || proc.name.localizedCaseInsensitiveContains(query)
+                || proc.user.localizedCaseInsensitiveContains(query)
+                || String(proc.pid).contains(query)
+        }
+    }
+
+    /// true when the row (or any process inside an app group) looks like a leak.
+    func isLeakSuspect(_ proc: ProcessMemoryInfo) -> Bool {
+        let flagged = leakSuspectPIDs
+        guard !flagged.isEmpty else { return false }
+        return proc.isGroup ? proc.memberPIDs.contains(where: flagged.contains) : flagged.contains(proc.pid)
+    }
+
+    // MARK: - Lifecycle
+
+    init() {
+        self.machineModel = SystemMemoryCollector.getMachineModel()
+        self.activeCPUs = SystemMemoryCollector.getActiveCPUCount()
+        self.pageSize = SystemMemoryCollector.getPageSize()
+        self.totalPhysicalMemory = SystemMemoryCollector.getTotalPhysicalMemory()
+        self.notificationsEnabledStorage =
+            UserDefaults.standard.object(forKey: MemoryAlertNotifier.enabledKey) as? Bool ?? true
+
+        setupPressureDispatchSource()
+        setupNotificationObservers()
+        alertNotifier.resolveTarget = { [unowned self] pid in self.alertTarget(for: pid) }
+        alertNotifier.onResponse = { [weak self] response in self?.handleNotificationResponse(response) }
+        startBackgroundMonitor()
+    }
+
+    func tearDown() {
+        backgroundMonitorTask?.cancel()
+        backgroundMonitorTask = nil
+        pollingTask?.cancel()
+        pollingTask = nil
+        pressureSource?.cancel()
+        pressureSource = nil
+        for observer in notificationObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        notificationObservers.removeAll()
+    }
+
+    // MARK: - Memory Cleaning
+
+    /// Entry point for every Clean button / menu item. When RAM is not under
+    /// pressure, purging mostly just forces apps to re-read files from disk, so
+    /// the UI asks for confirmation first (see `pendingCleanAction`).
+    func requestClean(_ action: MemoryCleanAction) {
+        guard !isCleaning else { return }
+        let pressure = latestSnapshot?.pressureLevel ?? snapshot?.pressureLevel ?? livePressureLevel
+        if pressure == .normal || pressure == .unknown {
+            pendingCleanAction = action
+        } else {
+            cleanMemory(action)
+        }
+    }
+
+    func cleanMemory(_ action: MemoryCleanAction) {
+        guard !isCleaning else { return }
+        pendingCleanAction = nil
+        isCleaning = true
+        lastError = nil
+        statusMessage = "Đang chạy: \(action.title)…"
+
+        Task {
+            do {
+                let result = try await MemoryCleaner.execute(action)
+                self.lastCleanResult = result
+                let deltaStr = ByteFormatter.formatDelta(result.freeGainBytes)
+                self.statusMessage = "\(action.title) xong (RAM trống \(deltaStr)). macOS sẽ nạp lại bộ nhớ đệm sau vài giây, đó là bình thường."
+                self.isCleaning = false
+                self.refreshAll()
+            } catch MemoryCleanError.cancelledByUser {
+                self.statusMessage = "Đã huỷ dọn RAM"
+                self.isCleaning = false
+            } catch {
+                self.lastError = error.localizedDescription
+                self.statusMessage = "Dọn RAM thất bại: \(error.localizedDescription)"
+                self.isCleaning = false
+            }
+        }
+    }
+
+    // MARK: - Process Termination
+
+    /// Processes macOS needs to stay alive; killing them logs out or crashes the session.
+    private static let protectedProcessNames: Set<String> = [
+        "kernel_task", "launchd", "WindowServer", "loginwindow", "Finder",
+        "Dock", "SystemUIServer", "logd", "opendirectoryd", "securityd",
+        "coreservicesd", "mds", "configd", "UserEventAgent", "cfprefsd",
+        "ControlCenter", "NotificationCenter"
+    ]
+
+    /// Why this process (or app group) cannot be quit from MacRAMMap, or nil if it can.
+    func terminationBlockReason(for process: ProcessMemoryInfo) -> String? {
+        if process.pid <= 1 { return "Tiến trình hệ thống" }
+        let ownPID = getpid()
+        if process.pid == ownPID || process.memberPIDs.contains(ownPID) {
+            return "Đây là chính MacRAMMap"
+        }
+        if Self.protectedProcessNames.contains(process.name)
+            || process.appName.map(Self.protectedProcessNames.contains) == true {
+            return "macOS cần tiến trình này. Thoát nó có thể làm máy treo hoặc đăng xuất."
+        }
+        // Spotlight, WiFiAgent, sharingd…: launchd starts them again at once.
+        // Apps shown in the Dock stay quittable, as they are from the Dock.
+        if process.isMacOSComponent,
+           NSRunningApplication(processIdentifier: process.pid)?.activationPolicy != .regular {
+            return "Thành phần của macOS: thoát xong sẽ tự chạy lại ngay, không giảm được RAM."
+        }
+        if process.user != NSUserName() {
+            return "Thuộc tài khoản \(process.user). Chỉ thoát được tiến trình của bạn."
+        }
+        return nil
+    }
+
+    /// Quit (graceful) or Force Quit a process or a whole app group, then refresh
+    /// to show the RAM freed. GUI apps go through NSRunningApplication so they
+    /// can save documents first; their helper processes exit with them.
+    func terminateProcess(_ process: ProcessMemoryInfo, force: Bool) {
+        guard terminationBlockReason(for: process) == nil else { return }
+        let verb = force ? "Buộc thoát" : "Thoát"
+        let label = process.displayName
+        let footprint = ByteFormatter.format(process.physicalFootprint)
+
+        if let failure = sendQuit(process, force: force) {
+            lastError = "\(verb) \(label) thất bại: \(failure)"
+            statusMessage = lastError ?? ""
+            return
+        }
+
+        lastError = nil
+        statusMessage = "Đang \(verb.lowercased()) \(label) (đang dùng \(footprint))…"
+        if selectedProcessPID == process.pid {
+            selectedProcessPID = nil
+        }
+        forgetInsights(about: [process.pid])
+
+        // Give the process a moment to exit, then refresh twice so the
+        // freed memory shows up in the counters.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            self?.refreshAll(forceProcesses: true)
+            try? await Task.sleep(for: .seconds(2))
+            guard let self else { return }
+            // refreshAll() is a no-op while a refresh is in flight; wait it out.
+            while self.isRefreshing {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            self.refreshAll(forceProcesses: true)
+            let stillRunning = kill(process.pid, 0) == 0
+            self.statusMessage = stillRunning
+                ? "\(label) vẫn đang chạy (có thể đang hỏi lưu tệp). Thử Buộc thoát nếu cần."
+                : "Đã \(verb.lowercased()) \(label), giải phóng khoảng \(footprint)"
+        }
+    }
+
+    /// Sends Quit or Force Quit. Returns why it failed, or nil once sent.
+    /// GUI apps go through NSRunningApplication so they can save documents
+    /// first; their helper processes exit with them.
+    private func sendQuit(_ process: ProcessMemoryInfo, force: Bool) -> String? {
+        let members = process.isGroup ? process.memberPIDs : [process.pid]
+        if let app = NSRunningApplication(processIdentifier: process.pid) {
+            let sent = force ? app.forceTerminate() : app.terminate()
+            if force {
+                // Helpers normally die with the app; make sure on Force Quit.
+                for pid in members.dropFirst() { kill(pid, SIGKILL) }
+            }
+            return sent ? nil : "ứng dụng không nhận lệnh"
+        }
+        var sent = false
+        var failure: Int32 = 0
+        for pid in members {
+            if kill(pid, force ? SIGKILL : SIGTERM) == 0 { sent = true } else { failure = errno }
+        }
+        if sent { return nil }
+        return failure == EPERM ? "không có quyền" : String(cString: strerror(failure))
+    }
+
+    /// Drops apps that were just quit from the lists on screen, without
+    /// waiting for the next process walk.
+    private func forgetInsights(about pids: Set<Int32>) {
+        quitSuggestions.removeAll { pids.contains($0.group.pid) }
+        cpuHogs.removeAll { pids.contains($0.group.pid) }
+        topCPUApps.removeAll { pids.contains($0.pid) }
+        appsBadgeCount = quitSuggestions.count + leakSuspects.count
+    }
+
+    /// Quits several apps normally at once (the idle-app suggestions), then
+    /// says how much RAM came back and which ones are still asking to save.
+    func quitApps(_ apps: [ProcessMemoryInfo]) {
+        var sent: [ProcessMemoryInfo] = []
+        for app in apps where terminationBlockReason(for: app) == nil {
+            if sendQuit(app, force: false) == nil { sent.append(app) }
+        }
+        guard !sent.isEmpty else {
+            statusMessage = "Không thoát được ứng dụng nào."
+            return
+        }
+        let pids = Set(sent.map(\.pid))
+        if let selected = selectedProcessPID, pids.contains(selected) { selectedProcessPID = nil }
+        forgetInsights(about: pids)
+        lastError = nil
+        statusMessage = "Đang thoát \(sent.count) ứng dụng…"
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self else { return }
+            await self.refreshProcessesAndWait()
+            let running = sent.filter { kill($0.pid, 0) == 0 }
+            let exited = sent.filter { kill($0.pid, 0) != 0 }
+            var parts: [String] = []
+            if !exited.isEmpty {
+                let freed = exited.reduce(UInt64(0)) { $0 &+ $1.physicalFootprint }
+                parts.append("Đã thoát \(exited.count) ứng dụng, giải phóng khoảng \(ByteFormatter.format(freed)).")
+            }
+            if !running.isEmpty {
+                let names = running.map(\.displayName).joined(separator: ", ")
+                parts.append("\(names) vẫn đang chạy (có thể đang hỏi lưu tệp).")
+            }
+            self.statusMessage = parts.joined(separator: " ")
+        }
+    }
+
+    // MARK: - Restart
+
+    /// Why MacRAMMap cannot restart this row, or nil if it can. Only apps
+    /// (.app bundles macOS can open again) can be restarted.
+    func restartBlockReason(for process: ProcessMemoryInfo) -> String? {
+        if let reason = terminationBlockReason(for: process) { return reason }
+        guard process.appBundlePath != nil,
+              NSRunningApplication(processIdentifier: process.pid)?.bundleURL != nil
+        else { return "Chỉ khởi động lại được ứng dụng, không phải tiến trình nền." }
+        return nil
+    }
+
+    /// The app row (grouped as in "Theo ứng dụng") a process belongs to:
+    /// a leak is often found in a helper, but it is the app that restarts.
+    func appRow(containing pid: Int32) -> ProcessMemoryInfo? {
+        insights.latestGroups.first { $0.pid == pid || $0.memberPIDs.contains(pid) }
+    }
+
+    /// Quits the app normally (it may ask to save documents first), waits for
+    /// it to exit, opens it again without bringing it to the front, then
+    /// reports the RAM it used before and after. Restarting is what frees
+    /// memory an app has leaked.
+    func restartApp(_ process: ProcessMemoryInfo) {
+        let pid = process.pid
+        guard restartBlockReason(for: process) == nil,
+              !restartingPIDs.contains(pid),
+              let app = NSRunningApplication(processIdentifier: pid),
+              let bundleURL = app.bundleURL
+        else { return }
+        let label = process.displayName
+        let before = process.physicalFootprint
+        guard app.terminate() else {
+            statusMessage = "Không khởi động lại được \(label): ứng dụng không nhận lệnh thoát."
+            return
+        }
+        restartingPIDs.insert(pid)
+        forgetInsights(about: [pid])
+        lastError = nil
+        statusMessage = "Đang khởi động lại \(label)…"
+
+        Task { @MainActor [weak self] in
+            // The app may stop to ask about unsaved documents: wait up to 2 min.
+            func exited() -> Bool { app.isTerminated || kill(pid, 0) != 0 }
+            let deadline = Date().addingTimeInterval(120)
+            while !exited(), Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            guard let self else { return }
+            guard exited() else {
+                self.restartingPIDs.remove(pid)
+                self.statusMessage = "\(label) chưa thoát (có thể đang hỏi lưu tệp) nên chưa mở lại. Trả lời hộp thoại của nó rồi thử lại."
+                return
+            }
+            let launch = await Self.launchInBackground(bundleURL)
+            guard let newPID = launch.pid else {
+                self.restartingPIDs.remove(pid)
+                self.statusMessage = "Đã thoát \(label) nhưng không mở lại được: \(launch.error ?? "lỗi không rõ")"
+                return
+            }
+            // Let it start up, then measure what it uses now.
+            try? await Task.sleep(for: .seconds(4))
+            await self.refreshProcessesAndWait()
+            self.restartingPIDs.remove(pid)
+            let row = self.displayedProcesses.first { $0.pid == newPID || $0.memberPIDs.contains(newPID) }
+            if self.selectedProcessPID == pid, let row { self.selectedProcessPID = row.pid }
+            if let after = row?.physicalFootprint {
+                self.statusMessage = "Đã khởi động lại \(label): RAM \(ByteFormatter.format(before)) → \(ByteFormatter.format(after)) sau khi mở lại."
+            } else {
+                self.statusMessage = "Đã khởi động lại \(label)."
+            }
+        }
+    }
+
+    /// Opens an app without bringing it to the front; its PID, or why not.
+    /// nonisolated: NSWorkspace finishes on its own queue.
+    nonisolated private static func launchInBackground(_ url: URL) async -> (pid: Int32?, error: String?) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        do {
+            let app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            return (app.processIdentifier, nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    /// Waits for a refresh in flight, then walks the processes and waits
+    /// for that walk to land in `processes`.
+    private func refreshProcessesAndWait() async {
+        while isRefreshing { try? await Task.sleep(for: .milliseconds(100)) }
+        refreshAll(forceProcesses: true)
+        while isRefreshing { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    // MARK: - Memory History (Inspector)
+
+    /// The selected row's memory over the last ~75 minutes, plus its current
+    /// value: an app row's total while grouped by app, else the process.
+    func memoryHistory(for row: ProcessMemoryInfo) -> [FootprintPoint] {
+        var points = insights.footprintHistory(for: row, grouped: groupByApp)
+        let now = Date()
+        if points.last.map({ now.timeIntervalSince($0.time) > 5 }) ?? true {
+            points.append(FootprintPoint(time: now, bytes: row.physicalFootprint))
+        }
+        return points
+    }
+
+    // MARK: - Notifications
+
+    /// What a notification about this process can offer: its app row and
+    /// whether the Khởi động lại / Thoát buttons apply.
+    private func alertTarget(for pid: Int32) -> AlertTarget? {
+        guard let row = appRow(containing: pid) else { return nil }
+        return AlertTarget(
+            pid: row.pid,
+            bundlePath: row.appBundlePath,
+            canRestart: restartBlockReason(for: row) == nil,
+            canQuit: terminationBlockReason(for: row) == nil
+        )
+    }
+
+    /// A notification was clicked, or one of its buttons.
+    func handleNotificationResponse(_ response: AlertResponse) {
+        // Find the app again: it may have restarted (new PID) since the alert.
+        let target = response.bundlePath.flatMap { path in
+            insights.latestGroups.first { $0.appBundlePath == path }
+        } ?? response.pid.flatMap { appRow(containing: $0) }
+
+        switch response.action {
+        case .restart:
+            if let target { restartApp(target) }
+        case .quit:
+            if let target { terminateProcess(target, force: false) }
+        case .open:
+            if let target {
+                showMainWindow(screen: .apps, selecting: target.pid)
+            } else {
+                showMainWindow(screen: response.kind == .disk ? .performance : .overview)
+            }
+        }
+    }
+
+    /// Brings the main window up (opening it again if it was closed),
+    /// optionally on a given screen with an app selected.
+    func showMainWindow(screen: ContentView.Screen? = nil, selecting pid: Int32? = nil) {
+        if let pid {
+            if !groupByApp { groupByApp = true }   // clears the selection: set it after
+            selectedProcessPID = pid
+        }
+        if let screen { requestedScreen = screen }
+        setMainWindowOpen(true)
+        NSApp.activate(ignoringOtherApps: true)
+        // SwiftUI keeps the closed window around; show that one.
+        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?
+            .makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: - Refresh Control
+
+    /// Refresh system counters, plus the per-process list when the Processes
+    /// tab is on screen (or `forceProcesses`). Skipping the process walk when
+    /// nobody looks at it is the main CPU saving of live polling.
+    func refreshAll(forceProcesses: Bool = false) {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        let includeProcesses = forceProcesses || isProcessesTabVisible || isPerformanceTabVisible || processes.isEmpty
+
+        // No "Đang đọc…" message first: a refresh takes milliseconds, so it
+        // only flickered and cost an extra redraw of the status bar.
+        Task {
+            do {
+                let payload = try await collector.collectSystemAndProcesses(includeProcesses: includeProcesses)
+                applySystemSnapshot(payload.snapshot)
+                acceptLiveSnapshot(payload.snapshot)
+                self.lastRefresh = payload.snapshot.timestamp
+                if self.lastError != nil { self.lastError = nil }
+                if includeProcesses {
+                    self.processes = payload.processes
+                    if self.unreadableProcessCount != payload.unreadableProcessCount {
+                        self.unreadableProcessCount = payload.unreadableProcessCount
+                    }
+                    self.lastProcessCollection = payload.snapshot.timestamp
+                    self.ingestInsights(payload.processes, groups: self.groupedProcesses, at: payload.snapshot.timestamp)
+                    self.setStatus("Đã cập nhật \(payload.processes.count) tiến trình")
+                } else {
+                    self.setStatus("Đã cập nhật số liệu bộ nhớ")
+                }
+            } catch {
+                self.lastError = error.localizedDescription
+                self.statusMessage = "Lỗi: \(error.localizedDescription)"
+            }
+            self.isRefreshing = false
+        }
+    }
+
+    /// Status-bar text, assigned only when it changes.
+    private func setStatus(_ message: String) {
+        if statusMessage != message { statusMessage = message }
+    }
+
+    // MARK: - Background Monitor (menu bar + alerts)
+
+    /// Runs for the app's whole lifetime, window open or not:
+    ///   • every 5 s  — cheap system snapshot (menu bar, pressure/swap alerts,
+    ///                  one history sample a minute)
+    ///   • every 30 s — process walk for quit suggestions, leak and CPU-hog
+    ///                  detection (10 s while the Hiệu năng screen is shown),
+    ///                  skipped when the UI already collected processes recently.
+    ///   • every 2 min — startup disk free space.
+    ///   • every minute — give memory the app freed back to macOS.
+    private func startBackgroundMonitor() {
+        backgroundMonitorTask?.cancel()
+        backgroundMonitorTask = Task { [weak self] in
+            var tick = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                let walkEvery = self.isPerformanceTabVisible && self.isMainWindowVisible ? 2 : 6
+                let wantProcesses = tick % walkEvery == 0
+                    && (self.lastProcessCollection.map { Date().timeIntervalSince($0) > Double(walkEvery * 5 - 2) } ?? true)
+                if tick % 24 == 0, let disk = await self.collector.collectDiskStatus(), disk != self.diskStatus {
+                    self.diskStatus = disk
+                }
+                do {
+                    let snapshot: SystemMemorySnapshot
+                    if !wantProcesses, let recent = self.latestSnapshot,
+                       Date().timeIntervalSince(recent.timestamp) < 4 {
+                        // The window's auto-refresh read the counters moments
+                        // ago: reuse them instead of reading and redrawing twice.
+                        snapshot = recent
+                    } else {
+                        let payload = try await self.collector.collectSystemAndProcesses(includeProcesses: wantProcesses)
+                        snapshot = payload.snapshot
+                        if wantProcesses {
+                            self.lastProcessCollection = payload.snapshot.timestamp
+                            self.ingestInsights(payload.processes,
+                                                groups: ProcessMemoryCollector.groupByApp(payload.processes),
+                                                at: payload.snapshot.timestamp)
+                        }
+                        self.acceptLiveSnapshot(payload.snapshot)
+                    }
+                    self.alertNotifier.evaluate(
+                        snapshot: snapshot,
+                        pressure: snapshot.pressureLevel != .unknown ? snapshot.pressureLevel : self.livePressureLevel,
+                        topApps: Array(self.insights.latestGroups.prefix(8)),
+                        leaks: self.insights.leakSuspects,
+                        hogs: self.insights.cpuHogs,
+                        disk: self.diskStatus
+                    )
+                } catch {
+                    // Transient sysctl/Mach failure — try again next tick.
+                }
+                if tick % 12 == 4 {
+                    // 20 s after launch, then every minute: AppKit frees a
+                    // 16 MB full-window bitmap now and then, which malloc
+                    // would otherwise keep (a few ms each time).
+                    self.scheduleMemoryTrim(after: 0)
+                }
+                tick += 1
+                // The tolerance lets macOS run this together with other
+                // timers instead of waking the CPU just for us.
+                try? await Task.sleep(for: .seconds(5), tolerance: .seconds(1))
+            }
+        }
+    }
+
+    // MARK: - Own Memory
+
+    @ObservationIgnored private var memoryTrimTask: Task<Void, Never>?
+
+    /// Hands memory this app has freed back to macOS, `seconds` from now
+    /// (after a screen change or closing the window: once SwiftUI has let
+    /// go of the old views). Until then malloc keeps the freed pages and
+    /// they still count in the app's footprint, which is what Activity
+    /// Monitor shows: 15–20 MB after browsing the screens. macOS does the
+    /// same by itself, but only once RAM runs short.
+    func scheduleMemoryTrim(after seconds: Double = 3) {
+        memoryTrimTask?.cancel()
+        // A few ms: off the main thread so it never delays a frame.
+        memoryTrimTask = Task.detached(priority: .utility) {
+            if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+            guard !Task.isCancelled else { return }
+            _ = malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+
+    private func ingestInsights(_ processes: [ProcessMemoryInfo], groups: [ProcessMemoryInfo], at time: Date) {
+        insights.ingest(processes, groups: groups, at: time) { [unowned self] in
+            self.terminationBlockReason(for: $0)
+        }
+        hasUnpublishedInsights = true
+        publishLatestToUI()
+    }
+
+    // MARK: - Publishing to the Views
+
+    /// Every new snapshot passes through here. Alerts and the menu bar icon
+    /// always get it; the views only while one of them is on screen.
+    private func acceptLiveSnapshot(_ snapshot: SystemMemorySnapshot) {
+        if let previous = latestSnapshot,
+           snapshot.timestamp.timeIntervalSince(previous.timestamp) >= 0.5,
+           let load = CPULoad.between(previous.cpuTicks, snapshot.cpuTicks) {
+            latestCPULoad = load
+        }
+        latestSnapshot = snapshot
+        if snapshot.pressureLevel != .unknown, livePressureLevel != snapshot.pressureLevel {
+            livePressureLevel = snapshot.pressureLevel
+        }
+        history.record(snapshot, pressure: livePressureLevel)
+        if !hasSnapshot { hasSnapshot = true }
+        updateMenuBarStatus()
+        publishLatestToUI()
+    }
+
+    /// Copies the newest data into the properties the views read. Each one is
+    /// assigned only when it changed: any assignment redraws its readers.
+    private func publishLatestToUI() {
+        guard isAnyUIVisible else { return }
+        if let latest = latestSnapshot, latest.timestamp != liveSnapshot?.timestamp {
+            liveSnapshot = latest
+            if liveCPULoad != latestCPULoad { liveCPULoad = latestCPULoad }
+        }
+        if history.version != publishedHistoryVersion {
+            publishedHistoryVersion = history.version
+            historySamples = history.samples
+        }
+        if hasUnpublishedInsights {
+            hasUnpublishedInsights = false
+            if quitSuggestions != insights.suggestions { quitSuggestions = insights.suggestions }
+            if leakSuspects != insights.leakSuspects { leakSuspects = insights.leakSuspects }
+            if cpuHogs != insights.cpuHogs { cpuHogs = insights.cpuHogs }
+            let top = Array(insights.latestGroups.prefix(8))
+            if topApps != top { topApps = top }
+            let busiest = Array(insights.latestGroups
+                .filter { $0.cpuPercent >= 0.1 }
+                .sorted { $0.cpuPercent > $1.cpuPercent }
+                .prefix(6))
+            if topCPUApps != busiest { topCPUApps = busiest }
+            let badge = quitSuggestions.count + leakSuspects.count
+            if appsBadgeCount != badge { appsBadgeCount = badge }
+        }
+        updatePerformanceBadge()
+    }
+
+    // MARK: - Performance
+
+    /// The "Kiểm tra nhanh" list, from what the views currently show.
+    func performanceChecks() -> [PerformanceCheck] {
+        let current = liveSnapshot ?? snapshot
+        return PerformanceChecker.evaluate(PerformanceInputs(
+            snapshot: current,
+            pressure: livePressureLevel,
+            cpuLoad: liveCPULoad,
+            activeCPUs: activeCPUs,
+            hogs: cpuHogs,
+            leaks: leakSuspects,
+            suggestions: quitSuggestions,
+            thermalState: thermalState,
+            isLowPowerMode: isLowPowerMode,
+            disk: diskStatus,
+            bootTime: bootTime,
+            swapGrowth: swapGrowth(current: current)
+        ))
+    }
+
+    func clearHistory() {
+        history.clear()
+        publishLatestToUI()
+    }
+
+    /// Swap added over the last 10 minutes, from the history.
+    private func swapGrowth(current: SystemMemorySnapshot?) -> UInt64 {
+        guard let current else { return 0 }
+        let samples = historySamples
+        let cutoff = current.timestamp.addingTimeInterval(-10 * 60)
+        var index = samples.count
+        while index > 0, samples[index - 1].time >= cutoff { index -= 1 }
+        guard index < samples.count else { return 0 }
+        let base = samples[index].swapBytes
+        return current.swapUsed > base ? current.swapUsed - base : 0
+    }
+
+    private func updatePerformanceBadge() {
+        guard isMainWindowVisible else { return }
+        let count = performanceChecks().filter { $0.level >= .warning }.count
+        if performanceIssueCount != count { performanceIssueCount = count }
+    }
+
+    private func updatePowerState() {
+        let thermal = ProcessInfo.processInfo.thermalState
+        if thermalState != thermal { thermalState = thermal }
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        if isLowPowerMode != lowPower { isLowPowerMode = lowPower }
+        updatePerformanceBadge()
+    }
+
+    private func updateMenuBarStatus() {
+        var text: String?
+        if let s = latestSnapshot {
+            let percent = ByteFormatter.formatPercentRounded(part: s.usedBytes, whole: s.totalPhysicalMemory)
+            switch menuBarStyle {
+            case .percent:
+                text = percent
+            case .used:
+                // One decimal: the menu bar has little room ("11,5 GB").
+                text = "\(ByteFormatter.number(Double(s.usedBytes) / 1_073_741_824, decimals: 1)) GB"
+            case .percentAndCPU:
+                // Whole-machine load, all cores together (0–100%).
+                let cpu = latestCPULoad.map { "\(Int(($0.total * 100).rounded()))%" } ?? "–"
+                text = "\(percent) · CPU \(cpu)"
+            case .iconOnly:
+                text = nil
+            }
+        }
+        let status = MenuBarStatus(
+            text: text,
+            isUnderPressure: livePressureLevel == .warning || livePressureLevel == .critical
+        )
+        if status != menuBarStatus { menuBarStatus = status }
+    }
+
+    /// A window or the menu bar panel just appeared or disappeared.
+    private func uiVisibilityChanged() {
+        guard isAnyUIVisible else { return }
+        publishLatestToUI()
+        // What was published may be up to 5 s old: read fresh counters now.
+        if isMainWindowVisible && pollingInterval != .manual {
+            refreshAll()
+        } else {
+            Task {
+                if let fresh = try? await collector.collectSystemOnly() {
+                    acceptLiveSnapshot(fresh)
+                }
+            }
+        }
+    }
+
+    func clearActivityHistory() {
+        activityHistory.removeAll()
+        rates = .zero
+    }
+
+    // MARK: - Private Updates
+
+    private func applySystemSnapshot(_ newSnapshot: SystemMemorySnapshot) {
+        if let prev = self.snapshot {
+            self.previousSnapshot = prev
+            let computedRates = VMActivityRates.between(prev, newSnapshot)
+            self.rates = computedRates
+
+            let sample = VMActivitySample(
+                timestamp: newSnapshot.timestamp,
+                pageinsPerSecond: computedRates.pageinsPerSecond,
+                pageoutsPerSecond: computedRates.pageoutsPerSecond,
+                compressionsPerSecond: computedRates.compressionsPerSecond,
+                decompressionsPerSecond: computedRates.decompressionsPerSecond,
+                swapinsPerSecond: computedRates.swapinsPerSecond,
+                swapoutsPerSecond: computedRates.swapoutsPerSecond,
+                zeroFillsPerSecond: computedRates.zeroFillsPerSecond,
+                faultsPerSecond: computedRates.faultsPerSecond,
+                pressureLevel: newSnapshot.pressureLevel
+            )
+            activityHistory.append(sample)
+            if activityHistory.count > maxHistoryCount {
+                activityHistory.removeFirst(activityHistory.count - maxHistoryCount)
+            }
+        }
+
+        self.snapshot = newSnapshot
+        // livePressureLevel is updated by acceptLiveSnapshot.
+    }
+
+    private func reschedulePolling() {
+        pollingTask?.cancel()
+        pollingTask = nil
+
+        guard let seconds = pollingInterval.seconds else { return }
+
+        pollingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(seconds), tolerance: .seconds(seconds / 10))
+                guard !Task.isCancelled, let self else { break }
+                // Auto-refresh is for the window: skip it while nobody can see
+                // the window. The background monitor keeps the menu bar icon
+                // and the alerts current, and the window catches up as soon
+                // as it is visible again.
+                guard self.isMainWindowVisible else { continue }
+                self.refreshAll()
+            }
+        }
+    }
+
+    private func setupPressureDispatchSource() {
+        // Deliver on the main queue: this handler is inferred @MainActor
+        // (declared inside a @MainActor class), and Swift 6 traps at runtime
+        // if it fires on a background queue. The work here is trivial.
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.normal, .warning, .critical],
+            queue: .main
+        )
+
+        source.setEventHandler { [weak self, weak source] in
+            MainActor.assumeIsolated {
+            guard let source else { return }
+            let event = source.data
+            let mapped: MemoryPressureLevel
+            if event.contains(.critical) {
+                mapped = .critical
+            } else if event.contains(.warning) {
+                mapped = .warning
+            } else {
+                mapped = .normal
+            }
+
+            do {
+                guard let self else { return }
+                if self.livePressureLevel != mapped {
+                    self.livePressureLevel = mapped
+                    self.updateMenuBarStatus()
+                }
+                self.pressureEvents.insert(
+                    PressureEvent(
+                        timestamp: Date(),
+                        level: mapped,
+                        source: "DISPATCH_SOURCE_TYPE_MEMORYPRESSURE"
+                    ),
+                    at: 0
+                )
+                if self.pressureEvents.count > 100 {
+                    self.pressureEvents.removeLast(self.pressureEvents.count - 100)
+                }
+            }
+            }
+        }
+
+        source.resume()
+        self.pressureSource = source
+    }
+
+    private func setupNotificationObservers() {
+        let center = NotificationCenter.default
+
+        let pairs: [(Notification.Name, @MainActor (MemoryMonitorViewModel) -> Void)] = [
+            (.memoryDataShouldRefresh,        { $0.refreshAll() }),
+            (.actionCleanAllRAM,              { $0.requestClean(.cleanAll) }),
+            (.actionPurgeFileCache,           { $0.requestClean(.purgeFileCache) }),
+            (.actionSimulatePressure,         { $0.requestClean(.simulatePressureWarning) }),
+            (.actionSimulateCriticalPressure, { $0.requestClean(.simulatePressureCritical) })
+        ]
+
+        notificationObservers = pairs.map { name, handler in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    handler(self)
+                }
+            }
+        }
+
+        // Thermal state and Low Power Mode are posted on any thread; asked for
+        // on the main queue, so assert that instead of hopping.
+        for name in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange] {
+            notificationObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePowerState() }
+            })
+        }
+        // Keep the last minutes of history when the app quits.
+        notificationObservers.append(center.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.history.saveNow() }
+        })
+    }
+}

@@ -1,0 +1,559 @@
+//
+//  ProcessTableView.swift
+//  MacRAMMap
+//
+//  AppKit NSTableView wrapped for SwiftUI. Handles hundreds of rows smoothly,
+//  native sorting and keyboard navigation, plus:
+//    • app icons in the name column
+//    • right-click a row  → Thoát / Buộc thoát / Khởi động lại / Hiện trong Finder / Sao chép
+//    • right-click header → show or hide columns (remembered between launches)
+//
+
+import SwiftUI
+import AppKit
+
+struct ProcessTableView: NSViewRepresentable {
+    let processes: [ProcessMemoryInfo]
+    @Binding var selectedPID: Int32?
+    /// Rows to badge as possible memory leaks.
+    var flaggedPIDs: Set<Int32> = []
+    /// Why a row cannot be quit (nil = can be quit).
+    var blockReason: (ProcessMemoryInfo) -> String? = { _ in nil }
+    /// Quit (false) or Force Quit (true) a row.
+    var onTerminate: (ProcessMemoryInfo, Bool) -> Void = { _, _ in }
+    /// Why a row cannot be restarted (nil = it can).
+    var restartBlockReason: (ProcessMemoryInfo) -> String? = { _ in "" }
+    var onRestart: (ProcessMemoryInfo) -> Void = { _ in }
+
+    enum ColumnID: String, CaseIterable {
+        case name, footprint, cpu, compressed, resident, wired, `private`, shared, purgeable, pid, user
+
+        var title: String {
+            switch self {
+            case .name:       "Tên"
+            case .footprint:  "Bộ nhớ"
+            case .cpu:        "% CPU"
+            case .compressed: "Đã nén"
+            case .resident:   "Thường trú"
+            case .wired:      "Cố định"
+            case .private:    "Riêng"
+            case .shared:     "Dùng chung"
+            case .purgeable:  "Có thể huỷ"
+            case .pid:        "PID"
+            case .user:       "Người dùng"
+            }
+        }
+
+        var headerHelp: String {
+            switch self {
+            case .name:       "Tên ứng dụng hoặc tiến trình. Số trong ngoặc là số tiến trình được gộp."
+            case .footprint:  "Bộ nhớ thực sự thuộc về tiến trình (physical footprint), giống cột Bộ nhớ trong Activity Monitor."
+            case .cpu:        "CPU dùng từ lần cập nhật trước, tính theo một nhân: 100% là một nhân chạy hết công suất. Giống cột % CPU trong Activity Monitor."
+            case .compressed: "Phần bộ nhớ của tiến trình đang bị nén. Thường không đọc được do macOS chặn (SIP)."
+            case .resident:   "Số trang đang nằm trong RAM, gồm cả phần dùng chung với tiến trình khác."
+            case .wired:      "Bộ nhớ cố định, không thể nén hay chuyển ra ổ đĩa."
+            case .private:    "Bộ nhớ riêng của tiến trình. Thường không đọc được do macOS chặn (SIP)."
+            case .shared:     "Bộ nhớ ánh xạ từ tệp, có thể dùng chung. Thường không đọc được do macOS chặn (SIP)."
+            case .purgeable:  "Bộ nhớ đệm mà ứng dụng cho phép macOS huỷ khi cần."
+            case .pid:        "Mã số tiến trình."
+            case .user:       "Tài khoản chạy tiến trình."
+            }
+        }
+
+        var defaultWidth: CGFloat {
+            switch self {
+            case .name:       260
+            case .footprint:  96
+            case .cpu:        72
+            case .user:       100
+            case .pid:        64
+            default:          92
+            }
+        }
+
+        /// Columns that are empty for almost every process start hidden:
+        /// SIP blocks task_for_pid (compressed/private/shared/purgeable), and
+        /// per-process wired memory is 0 outside a few drivers.
+        var hiddenByDefault: Bool {
+            switch self {
+            case .wired, .compressed, .private, .shared, .purgeable: true
+            default: false
+            }
+        }
+
+        var isNumeric: Bool { self != .name && self != .user }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+
+        let tableView = NSTableView()
+        tableView.style = .inset
+        tableView.usesAlternatingRowBackgroundColors = true
+        tableView.allowsColumnReordering = true
+        tableView.allowsColumnResizing = true
+        tableView.allowsMultipleSelection = false
+        tableView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        tableView.rowHeight = 26
+        tableView.intercellSpacing = NSSize(width: 10, height: 2)
+
+        for colID in ColumnID.allCases {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(colID.rawValue))
+            column.title = colID.title
+            column.headerToolTip = colID.headerHelp
+            column.width = colID.defaultWidth
+            column.minWidth = colID == .name ? 160 : 56
+            column.headerCell.alignment = colID.isNumeric ? .right : .left
+            column.isHidden = colID.hiddenByDefault
+            column.sortDescriptorPrototype = NSSortDescriptor(
+                key: colID.rawValue,
+                ascending: colID == .name || colID == .user || colID == .pid
+            )
+            tableView.addTableColumn(column)
+        }
+
+        // Default sort: memory, largest first.
+        tableView.sortDescriptors = [NSSortDescriptor(key: ColumnID.footprint.rawValue, ascending: false)]
+
+        // Remember widths, order and hidden columns between launches.
+        tableView.autosaveName = "MacRAMMap.ProcessTable.v4"
+        tableView.autosaveTableColumns = true
+
+        tableView.delegate = context.coordinator
+        tableView.dataSource = context.coordinator
+
+        let rowMenu = NSMenu()
+        rowMenu.delegate = context.coordinator
+        tableView.menu = rowMenu
+
+        let headerMenu = NSMenu()
+        headerMenu.delegate = context.coordinator
+        tableView.headerView?.menu = headerMenu
+
+        scrollView.documentView = tableView
+        context.coordinator.tableView = tableView
+        context.coordinator.rowMenu = rowMenu
+        context.coordinator.headerMenu = headerMenu
+        context.coordinator.updateData(processes: processes, selectedPID: selectedPID)
+
+        // Keep the name column sized to whatever width is left, so the number
+        // columns never get pushed out of view (e.g. when the detail panel opens).
+        scrollView.contentView.postsFrameChangedNotifications = true
+        context.coordinator.frameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak coordinator = context.coordinator] _ in
+            MainActor.assumeIsolated { coordinator?.fitNameColumn() }
+        }
+
+        return scrollView
+    }
+
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.updateData(processes: processes, selectedPID: selectedPID)
+    }
+
+    // MARK: - Coordinator
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+        var parent: ProcessTableView
+        weak var tableView: NSTableView?
+        weak var rowMenu: NSMenu?
+        weak var headerMenu: NSMenu?
+        private var sortedProcesses: [ProcessMemoryInfo] = []
+        private var isUpdatingSelectionProgrammatically = false
+        private var flaggedPIDs: Set<Int32> = []
+        nonisolated(unsafe) var frameObserver: NSObjectProtocol?
+
+        init(parent: ProcessTableView) {
+            self.parent = parent
+        }
+
+        deinit {
+            if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
+        }
+
+        /// Name column = available width − all other visible columns.
+        func fitNameColumn() {
+            guard let tableView,
+                  let clip = tableView.enclosingScrollView?.contentView,
+                  let nameColumn = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(ColumnID.name.rawValue))
+            else { return }
+            let visible = tableView.tableColumns.filter { !$0.isHidden }
+            let others = visible.filter { $0 !== nameColumn }.reduce(CGFloat(0)) { $0 + $1.width }
+            let spacing = tableView.intercellSpacing.width * CGFloat(visible.count)
+            let target = max(nameColumn.minWidth, clip.bounds.width - others - spacing - 2)
+            if abs(nameColumn.width - target) > 0.5 {
+                nameColumn.width = target
+            }
+        }
+
+        func updateData(processes: [ProcessMemoryInfo], selectedPID: Int32?) {
+            guard let tableView else { return }
+            let newSorted = Self.sort(processes, using: tableView.sortDescriptors)
+            let newFlags = parent.flaggedPIDs
+
+            if newSorted == sortedProcesses && newFlags == flaggedPIDs {
+                // Nothing changed (e.g. SwiftUI re-render) — skip the reload.
+            } else if newSorted.map(\.pid) == sortedProcesses.map(\.pid) {
+                // Same rows in the same order: refresh only the visible cells.
+                sortedProcesses = newSorted
+                flaggedPIDs = newFlags
+                let visible = tableView.rows(in: tableView.visibleRect)
+                if visible.length > 0 {
+                    tableView.reloadData(
+                        forRowIndexes: IndexSet(integersIn: visible.location..<(visible.location + visible.length)),
+                        columnIndexes: IndexSet(integersIn: 0..<tableView.numberOfColumns)
+                    )
+                }
+            } else {
+                sortedProcesses = newSorted
+                flaggedPIDs = newFlags
+                tableView.reloadData()
+            }
+
+            isUpdatingSelectionProgrammatically = true
+            if let pid = selectedPID,
+               let row = sortedProcesses.firstIndex(where: { $0.pid == pid }) {
+                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            } else {
+                tableView.deselectAll(nil)
+            }
+            isUpdatingSelectionProgrammatically = false
+        }
+
+        func numberOfRows(in tableView: NSTableView) -> Int {
+            sortedProcesses.count
+        }
+
+        func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+            let previousPID = parent.selectedPID
+            sortedProcesses = Self.sort(sortedProcesses, using: tableView.sortDescriptors)
+            tableView.reloadData()
+
+            if let pid = previousPID,
+               let row = sortedProcesses.firstIndex(where: { $0.pid == pid }) {
+                isUpdatingSelectionProgrammatically = true
+                tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                isUpdatingSelectionProgrammatically = false
+            }
+        }
+
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !isUpdatingSelectionProgrammatically, let tableView else { return }
+            let row = tableView.selectedRow
+            let newPID: Int32? = (row >= 0 && row < sortedProcesses.count) ? sortedProcesses[row].pid : nil
+            if parent.selectedPID != newPID {
+                Task { @MainActor [weak self] in
+                    self?.parent.selectedPID = newPID
+                }
+            }
+        }
+
+        // MARK: Cells
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            guard row < sortedProcesses.count,
+                  let rawID = tableColumn?.identifier.rawValue,
+                  let colID = ColumnID(rawValue: rawID) else { return nil }
+
+            let proc = sortedProcesses[row]
+            let cellID = NSUserInterfaceItemIdentifier("Cell_\(rawID)")
+            let cell = (tableView.makeView(withIdentifier: cellID, owner: self) as? NSTableCellView)
+                ?? (colID == .name ? makeNameCell(identifier: cellID) : makeTextCell(identifier: cellID, isNumeric: colID.isNumeric))
+
+            configure(cell: cell, for: proc, column: colID)
+            return cell
+        }
+
+        private func makeTextCell(identifier: NSUserInterfaceItemIdentifier, isNumeric: Bool) -> NSTableCellView {
+            let cell = NSTableCellView()
+            cell.identifier = identifier
+            let textField = NSTextField(labelWithString: "")
+            textField.translatesAutoresizingMaskIntoConstraints = false
+            textField.lineBreakMode = .byTruncatingTail
+            textField.alignment = isNumeric ? .right : .left
+            textField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            cell.addSubview(textField)
+            cell.textField = textField
+            NSLayoutConstraint.activate([
+                textField.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
+                textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            ])
+            return cell
+        }
+
+        private func makeNameCell(identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
+            let cell = NSTableCellView()
+            cell.identifier = identifier
+            let imageView = NSImageView()
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            imageView.imageScaling = .scaleProportionallyUpOrDown
+            let textField = NSTextField(labelWithString: "")
+            textField.translatesAutoresizingMaskIntoConstraints = false
+            textField.lineBreakMode = .byTruncatingTail
+            textField.font = .systemFont(ofSize: 12.5, weight: .medium)
+            cell.addSubview(imageView)
+            cell.addSubview(textField)
+            cell.imageView = imageView
+            cell.textField = textField
+            NSLayoutConstraint.activate([
+                imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                imageView.widthAnchor.constraint(equalToConstant: 18),
+                imageView.heightAnchor.constraint(equalToConstant: 18),
+                textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 7),
+                textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
+                textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            ])
+            return cell
+        }
+
+        private func configure(cell: NSTableCellView, for proc: ProcessMemoryInfo, column: ColumnID) {
+            guard let textField = cell.textField else { return }
+            textField.textColor = .labelColor
+            cell.toolTip = nil
+
+            switch column {
+            case .name:
+                if let icon = AppIconCache.icon(for: proc, size: 18) {
+                    cell.imageView?.image = icon
+                    cell.imageView?.imageScaling = .scaleProportionallyUpOrDown
+                    cell.imageView?.contentTintColor = nil
+                } else {
+                    cell.imageView?.image = AppIconCache.backgroundProcessSymbol
+                    cell.imageView?.imageScaling = .scaleNone
+                    cell.imageView?.contentTintColor = .tertiaryLabelColor
+                }
+                var title = proc.isGroup ? "\(proc.displayName) (\(proc.memberCount))" : proc.name
+                var tip = proc.isGroup ? "\(proc.displayName): gộp \(proc.memberCount) tiến trình" : proc.name
+                if flaggedPIDs.contains(proc.pid) {
+                    title = "⚠︎ " + title
+                    tip += "\nRAM tăng liên tục, có thể bị rò rỉ bộ nhớ."
+                    textField.textColor = .systemOrange
+                }
+                textField.stringValue = title
+                cell.toolTip = tip
+
+            case .footprint:
+                textField.stringValue = ByteFormatter.format(proc.physicalFootprint)
+                textField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+                textField.textColor = proc.physicalFootprint >= 1 << 30 ? .systemOrange : .labelColor
+                cell.toolTip = ByteFormatter.tooltip(proc.physicalFootprint)
+
+            case .cpu:
+                textField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                textField.stringValue = ByteFormatter.number(proc.cpuPercent, decimals: 1)
+                textField.textColor = proc.cpuPercent >= 80 ? .systemOrange
+                    : (proc.cpuPercent < 0.05 ? .tertiaryLabelColor : .labelColor)
+
+            case .pid:
+                textField.stringValue = "\(proc.pid)"
+                textField.textColor = .secondaryLabelColor
+
+            case .user:
+                textField.stringValue = proc.user
+                textField.textColor = .secondaryLabelColor
+
+            case .resident:   setByteCell(textField, cell: cell, bytes: proc.residentSize)
+            case .wired:      setByteCell(textField, cell: cell, bytes: proc.wiredSize)
+            case .compressed: setByteCell(textField, cell: cell, bytes: proc.compressedSize, restricted: proc.isRestricted)
+            case .private:    setByteCell(textField, cell: cell, bytes: proc.privateSize, restricted: proc.isRestricted)
+            case .shared:     setByteCell(textField, cell: cell, bytes: proc.sharedSize, restricted: proc.isRestricted)
+            case .purgeable:  setByteCell(textField, cell: cell, bytes: proc.purgeableSize, restricted: proc.isRestricted)
+            }
+        }
+
+        private func setByteCell(_ textField: NSTextField, cell: NSTableCellView, bytes: UInt64, restricted: Bool = false) {
+            textField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            if bytes == 0 {
+                textField.stringValue = "—"
+                textField.textColor = .tertiaryLabelColor
+                cell.toolTip = restricted ? "Không đọc được: macOS chặn (SIP)" : nil
+            } else {
+                textField.stringValue = ByteFormatter.format(bytes)
+                cell.toolTip = ByteFormatter.tooltip(bytes)
+            }
+        }
+
+        // MARK: Menus
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            if menu === headerMenu {
+                buildHeaderMenu(menu)
+            } else if menu === rowMenu {
+                buildRowMenu(menu)
+            }
+        }
+
+        private func buildHeaderMenu(_ menu: NSMenu) {
+            let title = NSMenuItem(title: "Hiện cột", action: nil, keyEquivalent: "")
+            title.isEnabled = false
+            menu.addItem(title)
+            for colID in ColumnID.allCases where colID != .name {
+                guard let column = tableView?.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(colID.rawValue)) else { continue }
+                let item = NSMenuItem(title: colID.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = colID.rawValue
+                item.state = column.isHidden ? .off : .on
+                item.toolTip = colID.headerHelp
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+            let reset = NSMenuItem(title: "Khôi phục mặc định", action: #selector(resetColumns), keyEquivalent: "")
+            reset.target = self
+            menu.addItem(reset)
+        }
+
+        @objc private func toggleColumn(_ sender: NSMenuItem) {
+            guard let raw = sender.representedObject as? String,
+                  let column = tableView?.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(raw)) else { return }
+            column.isHidden.toggle()
+            fitNameColumn()
+        }
+
+        @objc private func resetColumns() {
+            for colID in ColumnID.allCases {
+                guard let column = tableView?.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(colID.rawValue)) else { continue }
+                column.isHidden = colID.hiddenByDefault
+                column.width = colID.defaultWidth
+            }
+            fitNameColumn()
+        }
+
+        private var clickedProcess: ProcessMemoryInfo? {
+            guard let row = tableView?.clickedRow, row >= 0, row < sortedProcesses.count else { return nil }
+            return sortedProcesses[row]
+        }
+
+        private func buildRowMenu(_ menu: NSMenu) {
+            guard let proc = clickedProcess else { return }
+            let blocked = parent.blockReason(proc)
+            let name = proc.displayName
+
+            let quit = NSMenuItem(title: "Thoát “\(name)”", action: #selector(quitClicked), keyEquivalent: "")
+            quit.target = self
+            quit.isEnabled = blocked == nil
+            quit.toolTip = blocked
+            menu.addItem(quit)
+
+            let force = NSMenuItem(title: "Buộc thoát “\(name)”…", action: #selector(forceQuitClicked), keyEquivalent: "")
+            force.target = self
+            force.isEnabled = blocked == nil
+            force.toolTip = blocked
+            menu.addItem(force)
+
+            if parent.restartBlockReason(proc) == nil {
+                let restart = NSMenuItem(title: "Khởi động lại “\(name)”", action: #selector(restartClicked), keyEquivalent: "")
+                restart.target = self
+                restart.toolTip = "Thoát bình thường rồi tự mở lại, để lấy lại phần RAM ứng dụng tích tụ khi chạy lâu."
+                menu.addItem(restart)
+            }
+
+            menu.addItem(.separator())
+
+            if Self.revealURL(for: proc) != nil {
+                let reveal = NSMenuItem(title: "Hiện trong Finder", action: #selector(revealClicked), keyEquivalent: "")
+                reveal.target = self
+                menu.addItem(reveal)
+            }
+
+            let copyName = NSMenuItem(title: "Sao chép tên", action: #selector(copyNameClicked), keyEquivalent: "")
+            copyName.target = self
+            menu.addItem(copyName)
+
+            let copyPID = NSMenuItem(title: "Sao chép PID", action: #selector(copyPIDClicked), keyEquivalent: "")
+            copyPID.target = self
+            menu.addItem(copyPID)
+        }
+
+        @objc private func quitClicked() {
+            guard let proc = clickedProcess else { return }
+            parent.onTerminate(proc, false)
+        }
+
+        @objc private func forceQuitClicked() {
+            guard let proc = clickedProcess else { return }
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Buộc thoát “\(proc.displayName)”?"
+            alert.informativeText = "Ứng dụng sẽ bị đóng ngay lập tức. Mọi dữ liệu chưa lưu sẽ bị mất."
+            alert.addButton(withTitle: "Buộc thoát")
+            alert.addButton(withTitle: "Huỷ")
+            alert.buttons.first?.hasDestructiveAction = true
+            if alert.runModal() == .alertFirstButtonReturn {
+                parent.onTerminate(proc, true)
+            }
+        }
+
+        @objc private func restartClicked() {
+            guard let proc = clickedProcess else { return }
+            parent.onRestart(proc)
+        }
+
+        @objc private func revealClicked() {
+            guard let proc = clickedProcess, let url = Self.revealURL(for: proc) else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+
+        @objc private func copyNameClicked() {
+            guard let proc = clickedProcess else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(proc.displayName, forType: .string)
+        }
+
+        @objc private func copyPIDClicked() {
+            guard let proc = clickedProcess else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("\(proc.pid)", forType: .string)
+        }
+
+        static func revealURL(for proc: ProcessMemoryInfo) -> URL? {
+            if let path = proc.appBundlePath { return URL(fileURLWithPath: path) }
+            if let exe = ProcessMemoryCollector.executablePath(for: proc.pid) { return URL(fileURLWithPath: exe) }
+            return nil
+        }
+
+        // MARK: Sorting
+
+        private static func sort(_ items: [ProcessMemoryInfo], using descriptors: [NSSortDescriptor]) -> [ProcessMemoryInfo] {
+            guard let primary = descriptors.first,
+                  let key = primary.key,
+                  let col = ColumnID(rawValue: key) else {
+                return items.sorted { $0.physicalFootprint > $1.physicalFootprint }
+            }
+
+            let asc = primary.ascending
+            return items.sorted { lhs, rhs in
+                let result: Bool
+                switch col {
+                case .name:       result = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+                case .pid:        result = lhs.pid < rhs.pid
+                case .user:       result = lhs.user.localizedCaseInsensitiveCompare(rhs.user) == .orderedAscending
+                case .footprint:  result = lhs.physicalFootprint < rhs.physicalFootprint
+                case .cpu:        result = lhs.cpuPercent < rhs.cpuPercent
+                case .resident:   result = lhs.residentSize < rhs.residentSize
+                case .compressed: result = lhs.compressedSize < rhs.compressedSize
+                case .wired:      result = lhs.wiredSize < rhs.wiredSize
+                case .private:    result = lhs.privateSize < rhs.privateSize
+                case .shared:     result = lhs.sharedSize < rhs.sharedSize
+                case .purgeable:  result = lhs.purgeableSize < rhs.purgeableSize
+                }
+                return asc ? result : !result
+            }
+        }
+    }
+}
