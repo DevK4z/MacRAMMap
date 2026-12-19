@@ -92,7 +92,7 @@ struct PressureEvent: Identifiable, Sendable {
 // MARK: - Background Telemetry Actor
 
 /// Dedicated background actor that executes blocking Mach / libproc / sysctl calls
-/// off the main actor.
+/// off the main actor via the Rust telemetry core.
 actor TelemetryCollectorActor {
     struct TelemetryPayload: Sendable {
         let snapshot: SystemMemorySnapshot
@@ -102,14 +102,21 @@ actor TelemetryCollectorActor {
         let unreadableProcessCount: Int
     }
 
+    // Owned exclusively by this actor; freed once in deinit.
+    nonisolated(unsafe) private let cpuTracker: OpaquePointer? = mrm_rs_cpu_tracker_new()
+
+    deinit {
+        mrm_rs_cpu_tracker_free(cpuTracker)
+    }
+
     func collectSystemAndProcesses(includeProcesses: Bool) throws -> TelemetryPayload {
         let snapshot = try SystemMemoryCollector.captureSnapshot()
         let collected = includeProcesses
-            ? ProcessMemoryCollector.collectAllCounted()
+            ? ProcessMemoryCollector.collectAllCounted(cpuTracker: cpuTracker)
             : (processes: [], unreadableCount: 0)
         return TelemetryPayload(
             snapshot: snapshot,
-            processes: includeProcesses ? withCPUPercent(collected.processes) : [],
+            processes: collected.processes,
             unreadableProcessCount: collected.unreadableCount
         )
     }
@@ -120,51 +127,6 @@ actor TelemetryCollectorActor {
 
     func collectDiskStatus() -> DiskStatus? {
         SystemMemoryCollector.getStartupDiskStatus()
-    }
-
-    // ── Per-process CPU % ──────────────────────────────────────────────────
-    // Each walk reads every process's total CPU time; the use in between is
-    // the difference over the time elapsed. Kept here because the window's
-    // refreshes and the background monitor both walk through this actor.
-
-    private var lastCPUByPID: [Int32: UInt64] = [:]
-    private var lastPercentByPID: [Int32: Double] = [:]
-    private var lastCPUSample: UInt64 = 0
-
-    private func withCPUPercent(_ processes: [ProcessMemoryInfo]) -> [ProcessMemoryInfo] {
-        // Uptime clock: stops during sleep, as process CPU time does.
-        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        let elapsed = lastCPUSample == 0 ? 0 : Double(now &- lastCPUSample)
-        // Two walks moments apart (Quit refreshes twice) measure too short a
-        // slice to mean anything: show the previous figures then.
-        let measure = elapsed >= 1_000_000_000
-
-        var result = processes
-        var cpuByPID = [Int32: UInt64](minimumCapacity: processes.count)
-        var percentByPID = [Int32: Double](minimumCapacity: processes.count)
-        for i in result.indices {
-            let pid = result[i].pid
-            let cpu = result[i].cpuTimeNanos
-            cpuByPID[pid] = cpu
-            let percent: Double
-            if measure {
-                if let before = lastCPUByPID[pid], cpu >= before {
-                    percent = Double(cpu - before) / elapsed * 100
-                } else {
-                    percent = 0   // started since the last walk
-                }
-            } else {
-                percent = lastPercentByPID[pid] ?? 0
-            }
-            percentByPID[pid] = percent
-            result[i].cpuPercent = percent
-        }
-        if measure || lastCPUSample == 0 {
-            lastCPUByPID = cpuByPID
-            lastPercentByPID = percentByPID
-            lastCPUSample = now
-        }
-        return result
     }
 }
 

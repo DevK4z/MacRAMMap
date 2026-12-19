@@ -11,6 +11,9 @@
 
 import Foundation
 import UniformTypeIdentifiers
+#if SWIFT_PACKAGE
+import MachHelpers
+#endif
 
 extension UTType {
     /// A MacRAMMap snapshot file (.macrammap).
@@ -197,34 +200,87 @@ enum ProcessCSVExporter {
         "% CPU", String(localized: "Thời gian CPU (giây)"), String(localized: "Đường dẫn"),
     ]
 
+    private static let encodedHeaderLine: [UInt8] = Array(
+        header.map { escape($0) }.joined(separator: ",").utf8
+    )
+
     static func csv(for processes: [ProcessMemoryInfo]) -> String {
-        var lines = [header.map { escape($0) }.joined(separator: ",")]
-        for p in processes.sorted(by: { $0.physicalFootprint > $1.physicalFootprint }) {
-            let fields = [
-                escape(text: p.name),
-                escape(text: p.appName ?? ""),
-                String(p.pid),
-                escape(text: p.user),
-                String(p.physicalFootprint),
-                mb(p.physicalFootprint),
-                mb(p.residentSize),
-                mb(p.compressedSize),
-                String(format: "%.1f", p.cpuPercent),
-                String(format: "%.2f", Double(p.cpuTimeNanos) / 1_000_000_000),
-                escape(text: p.executablePath ?? ""),
-            ]
-            lines.append(fields.joined(separator: ","))
-        }
-        return lines.joined(separator: "\r\n") + "\r\n"
+        let bytes = exportBytes(for: processes, includeBOM: false)
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// The file's bytes: BOM + CSV.
     static func data(for processes: [ProcessMemoryInfo]) -> Data {
-        Data([0xEF, 0xBB, 0xBF]) + Data(csv(for: processes).utf8)
+        exportBytes(for: processes, includeBOM: true)
     }
 
-    private static func mb(_ bytes: UInt64) -> String {
-        String(format: "%.1f", Double(bytes) / 1_048_576)
+    /// Packs process text fields into a single scratch buffer and delegates
+    /// sorting, RFC 4180 escaping, formula defusing, and formatting to Rust.
+    private static func exportBytes(for processes: [ProcessMemoryInfo], includeBOM: Bool) -> Data {
+        let count = processes.count
+        var scratch: [UInt8] = []
+        scratch.reserveCapacity(count * 96 + 1)
+
+        struct SliceRef { let off: Int; let len: Int }
+        var nameRefs: [SliceRef] = []; nameRefs.reserveCapacity(count)
+        var appRefs:  [SliceRef] = []; appRefs.reserveCapacity(count)
+        var userRefs: [SliceRef] = []; userRefs.reserveCapacity(count)
+        var exeRefs:  [SliceRef] = []; exeRefs.reserveCapacity(count)
+
+        @inline(__always)
+        func pack(_ s: String?) -> SliceRef {
+            guard let s, !s.isEmpty else { return SliceRef(off: 0, len: 0) }
+            let start = scratch.count
+            scratch.append(contentsOf: s.utf8)
+            return SliceRef(off: start, len: scratch.count - start)
+        }
+
+        for p in processes {
+            nameRefs.append(pack(p.name))
+            appRefs.append(pack(p.appName))
+            userRefs.append(pack(p.user))
+            exeRefs.append(pack(p.executablePath))
+        }
+        // Guarantee a non-null base pointer even when `processes` is empty.
+        if scratch.isEmpty { scratch.append(0) }
+
+        return scratch.withUnsafeBufferPointer { strBuf in
+            let base = UnsafeRawPointer(strBuf.baseAddress!).assumingMemoryBound(to: CChar.self)
+            return encodedHeaderLine.withUnsafeBufferPointer { hdrBuf in
+                withUnsafeTemporaryAllocation(of: MrmCsvProcessInput.self, capacity: max(count, 1)) { rows in
+                    for i in 0..<count {
+                        let p = processes[i]
+                        let nr = nameRefs[i], ar = appRefs[i], ur = userRefs[i], er = exeRefs[i]
+                        rows[i] = MrmCsvProcessInput(
+                            pid:                p.pid,
+                            name:               nr.len > 0 ? base.advanced(by: nr.off) : nil,
+                            name_len:           nr.len,
+                            app_name:           ar.len > 0 ? base.advanced(by: ar.off) : nil,
+                            app_name_len:       ar.len,
+                            user:               ur.len > 0 ? base.advanced(by: ur.off) : nil,
+                            user_len:           ur.len,
+                            exe_path:           er.len > 0 ? base.advanced(by: er.off) : nil,
+                            exe_path_len:       er.len,
+                            physical_footprint: p.physicalFootprint,
+                            resident_size:      p.residentSize,
+                            compressed_size:    p.compressedSize,
+                            cpu_percent:        p.cpuPercent,
+                            cpu_time_nanos:     p.cpuTimeNanos
+                        )
+                    }
+                    let out = mrm_rs_export_csv(
+                        rows.baseAddress,
+                        count,
+                        hdrBuf.baseAddress,
+                        hdrBuf.count,
+                        includeBOM
+                    )
+                    defer { mrm_rs_free_bytes(out) }
+                    guard out.len > 0, let ptr = out.data else { return Data() }
+                    return Data(bytes: ptr, count: Int(out.len))
+                }
+            }
+        }
     }
 
     /// A text field: like `escape`, and a value starting with = + - @ gets a

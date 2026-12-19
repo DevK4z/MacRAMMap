@@ -1,0 +1,16 @@
+[package]
+name = "macrammap_core"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust telemetry, caching, analytics, and export core for MacRAMMap"
+
+[lib]
+name = "macrammap_core"
+crate-type = ["staticlib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

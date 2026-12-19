@@ -30,78 +30,71 @@ enum SystemMemoryCollector {
 
     /// Capture a complete system memory snapshot.
     ///
-    /// This is the primary entry point. Gathers all VM statistics, swap info,
-    /// and pressure level in a single call. Takes ~0.1ms on typical hardware.
+    /// Delegates to the native Rust core (`mrm_rs_capture_system_snapshot`),
+    /// which caches invariant hardware properties (page size, total RAM) and
+    /// reads VM statistics, swap, pressure, and CPU ticks in a single FFI call.
     ///
     /// - Throws: `MemoryCollectionError.machCallFailed` if `host_statistics64` fails.
     /// - Returns: A fully populated `SystemMemorySnapshot`.
     static func captureSnapshot() throws -> SystemMemorySnapshot {
-        let pageSize = getPageSize()
-        let totalPhysical = getTotalPhysicalMemory()
-
-        // ── Fetch VM statistics from the Mach host port ────────────────────
-        var vmStat = vm_statistics64_data_t()
-        let kr = mrm_get_host_vm_info64(&vmStat)
+        var raw = MrmSystemSnapshot()
+        let kr = mrm_rs_capture_system_snapshot(&raw)
         guard kr == KERN_SUCCESS else {
             throw MemoryCollectionError.machCallFailed("host_statistics64(HOST_VM_INFO64)", kr)
         }
 
-        let swap = getSwapUsage()
-        let pressure = getMemoryPressureLevel()
-
-        // ── Compressor metrics ─────────────────────────────────────────────
-        let compressorBytes = UInt64(vmStat.compressor_page_count) * pageSize
-        let uncompressedBytes = vmStat.total_uncompressed_pages_in_compressor * pageSize
-        let compressionRatio: Double = compressorBytes > 0
-            ? Double(uncompressedBytes) / Double(compressorBytes)
-            : 0.0
+        let totalPhysical = raw.total_physical_memory > 0
+            ? raw.total_physical_memory
+            : UInt64(ProcessInfo.processInfo.physicalMemory)
 
         return SystemMemorySnapshot(
             id:                            UUID(),
             timestamp:                     Date(),
             totalPhysicalMemory:           totalPhysical,
-            pageSize:                      pageSize,
+            pageSize:                      raw.page_size,
 
             // States
-            wiredBytes:                    UInt64(vmStat.wire_count) * pageSize,
-            activeBytes:                   UInt64(vmStat.active_count) * pageSize,
-            inactiveBytes:                 UInt64(vmStat.inactive_count) * pageSize,
-            // free_count already includes the speculative (read-ahead) pages,
-            // which are also file cache; vm_stat subtracts them for "Pages
-            // free". Count them once, as speculative.
-            freeBytes:                     UInt64(vmStat.free_count &- min(vmStat.speculative_count, vmStat.free_count)) * pageSize,
-            compressorBytes:               compressorBytes,
-            speculativeBytes:              UInt64(vmStat.speculative_count) * pageSize,
-            purgeableBytes:                UInt64(vmStat.purgeable_count) * pageSize,
-            externalBytes:                 UInt64(vmStat.external_page_count) * pageSize,
-            internalBytes:                 UInt64(vmStat.internal_page_count) * pageSize,
-            throttledBytes:                UInt64(vmStat.throttled_count) * pageSize,
+            wiredBytes:                    raw.wired_bytes,
+            activeBytes:                   raw.active_bytes,
+            inactiveBytes:                 raw.inactive_bytes,
+            freeBytes:                     raw.free_bytes,
+            compressorBytes:               raw.compressor_bytes,
+            speculativeBytes:              raw.speculative_bytes,
+            purgeableBytes:                raw.purgeable_bytes,
+            externalBytes:                 raw.external_bytes,
+            internalBytes:                 raw.internal_bytes,
+            throttledBytes:                raw.throttled_bytes,
 
             // Compression
-            totalUncompressedInCompressor: uncompressedBytes,
-            compressionRatio:              compressionRatio,
+            totalUncompressedInCompressor: raw.total_uncompressed_in_compressor,
+            compressionRatio:              raw.compression_ratio,
 
             // Swap
-            swapTotal:                     swap.total,
-            swapUsed:                      swap.used,
-            swapFree:                      swap.free,
+            swapTotal:                     raw.swap_total,
+            swapUsed:                      raw.swap_used,
+            swapFree:                      raw.swap_free,
 
             // Activity counters
-            pageins:                       vmStat.pageins,
-            pageouts:                      vmStat.pageouts,
-            compressions:                  vmStat.compressions,
-            decompressions:                vmStat.decompressions,
-            swapins:                       vmStat.swapins,
-            swapouts:                      vmStat.swapouts,
-            zeroFills:                     vmStat.zero_fill_count,
-            faults:                        vmStat.faults,
-            cowFaults:                     vmStat.cow_faults,
+            pageins:                       raw.pageins,
+            pageouts:                      raw.pageouts,
+            compressions:                  raw.compressions,
+            decompressions:                raw.decompressions,
+            swapins:                       raw.swapins,
+            swapouts:                      raw.swapouts,
+            zeroFills:                     raw.zero_fills,
+            faults:                        raw.faults,
+            cowFaults:                     raw.cow_faults,
 
             // Pressure
-            pressureLevel:                 pressure,
+            pressureLevel:                 MemoryPressureLevel(rawValue: Int(raw.pressure_level)) ?? .unknown,
 
             // CPU
-            cpuTicks:                      getCPUTicks()
+            cpuTicks:                      CPUTicks(
+                user:   raw.cpu_user,
+                system: raw.cpu_system,
+                idle:   raw.cpu_idle,
+                nice:   raw.cpu_nice
+            )
         )
     }
 
@@ -109,11 +102,9 @@ enum SystemMemoryCollector {
 
     /// Cumulative CPU ticks of all cores. Takes a few microseconds.
     static func getCPUTicks() -> CPUTicks {
-        var info = host_cpu_load_info_data_t()
-        guard mrm_get_host_cpu_load(&info) == KERN_SUCCESS else { return .zero }
-        // cpu_ticks is indexed by CPU_STATE_USER, _SYSTEM, _IDLE, _NICE.
-        let t = info.cpu_ticks
-        return CPUTicks(user: t.0, system: t.1, idle: t.2, nice: t.3)
+        var raw = MrmCpuTicks()
+        guard mrm_rs_get_cpu_ticks(&raw) == KERN_SUCCESS else { return .zero }
+        return CPUTicks(user: raw.user, system: raw.system, idle: raw.idle, nice: raw.nice)
     }
 
     /// Free space on the startup disk (the volume holding the home folder,

@@ -11,6 +11,9 @@
 //
 
 import Foundation
+#if SWIFT_PACKAGE
+import MachHelpers
+#endif
 
 // MARK: - Sample
 
@@ -172,50 +175,34 @@ struct HistorySummary: Sendable, Equatable {
     var pressuredTime: TimeInterval { warningTime + criticalTime }
 
     init(samples: [HistorySample]) {
-        var coverage: TimeInterval = 0
-        var peakUsed: UInt64 = 0, peakSwap: UInt64 = 0
-        var usedSum = 0.0
-        var warning: TimeInterval = 0, critical: TimeInterval = 0
-        var cpuSum = 0.0, cpuWeight = 0.0, peakCPU: Double?
-
-        for (i, sample) in samples.enumerated() {
-            // Each sample stands for the minute after it, at most two minutes
-            // when the next one is late (sleep, app not running).
-            let next = i + 1 < samples.count ? samples[i + 1].time.timeIntervalSince(sample.time) : 60
-            let weight = min(max(next, 0), 120)
-            coverage += weight
-            usedSum += Double(sample.usedBytes) * weight
-            peakUsed = max(peakUsed, sample.usedBytes)
-            peakSwap = max(peakSwap, sample.swapBytes)
-            switch sample.pressureLevel {
-            case .warning:  warning += weight
-            case .critical: critical += weight
-            default: break
+        var raw = MrmHistorySummary()
+        withUnsafeTemporaryAllocation(of: MrmHistorySample.self, capacity: samples.count) { buf in
+            for i in samples.indices {
+                let s = samples[i]
+                buf[i] = MrmHistorySample(
+                    time_ref_secs: s.time.timeIntervalSinceReferenceDate,
+                    used_bytes:    s.usedBytes,
+                    swap_bytes:    s.swapBytes,
+                    pressure:      Int32(s.pressure),
+                    cpu_load:      s.cpuLoad
+                )
             }
-            if sample.cpuLoad >= 0 {
-                cpuSum += sample.cpuLoad * weight
-                cpuWeight += weight
-                peakCPU = max(peakCPU ?? 0, sample.cpuLoad)
-            }
+            mrm_rs_history_summary(buf.baseAddress, samples.count, &raw)
         }
 
-        self.coverage = coverage
-        self.peakUsed = peakUsed
-        self.averageUsed = coverage > 0 ? UInt64(usedSum / coverage) : 0
-        self.peakSwap = peakSwap
-        self.warningTime = warning
-        self.criticalTime = critical
-        self.averageCPU = cpuWeight > 0 ? cpuSum / cpuWeight : nil
-        self.peakCPU = peakCPU
-
-        if coverage < 30 * 60 {
-            verdict = .collecting
-        } else if critical >= 60 || warning >= max(15 * 60, coverage * 0.05) {
-            verdict = .short
-        } else if warning > 0 {
-            verdict = .tight
-        } else {
-            verdict = .enough
+        self.coverage = raw.coverage
+        self.peakUsed = raw.peak_used
+        self.averageUsed = raw.average_used
+        self.peakSwap = raw.peak_swap
+        self.warningTime = raw.warning_time
+        self.criticalTime = raw.critical_time
+        self.averageCPU = raw.has_cpu != 0 ? raw.average_cpu : nil
+        self.peakCPU = raw.has_cpu != 0 ? raw.peak_cpu : nil
+        switch raw.verdict {
+        case 1:  self.verdict = .enough
+        case 2:  self.verdict = .tight
+        case 3:  self.verdict = .short
+        default: self.verdict = .collecting
         }
     }
 }
@@ -241,37 +228,39 @@ struct HistoryBin: Identifiable, Sendable {
     var middle: Date { start.addingTimeInterval(end.timeIntervalSince(start) / 2) }
 
     static func bins(from samples: [HistorySample], slot: TimeInterval = 600) -> [HistoryBin] {
-        var groups: [(key: Int, items: [HistorySample])] = []
-        for sample in samples {
-            let key = Int(floor(sample.time.timeIntervalSinceReferenceDate / slot))
-            if groups.last?.key == key {
-                groups[groups.count - 1].items.append(sample)
-            } else {
-                groups.append((key, [sample]))
+        guard !samples.isEmpty else { return [] }
+        return withUnsafeTemporaryAllocation(of: MrmHistorySample.self, capacity: samples.count) { buf in
+            for i in samples.indices {
+                let s = samples[i]
+                buf[i] = MrmHistorySample(
+                    time_ref_secs: s.time.timeIntervalSinceReferenceDate,
+                    used_bytes:    s.usedBytes,
+                    swap_bytes:    s.swapBytes,
+                    pressure:      Int32(s.pressure),
+                    cpu_load:      s.cpuLoad
+                )
             }
+            let list = mrm_rs_history_bins(buf.baseAddress, samples.count, slot)
+            defer { mrm_rs_free_history_bins(list) }
+            let count = Int(list.count)
+            guard count > 0, let ptr = list.bins else { return [] }
+            let rawBins = UnsafeBufferPointer(start: ptr, count: count)
+            var result: [HistoryBin] = []
+            result.reserveCapacity(count)
+            for i in 0..<count {
+                let b = rawBins[i]
+                result.append(HistoryBin(
+                    start: Date(timeIntervalSinceReferenceDate: b.start_ref_secs),
+                    end: Date(timeIntervalSinceReferenceDate: b.end_ref_secs),
+                    usedBytes: b.used_bytes,
+                    swapBytes: b.swap_bytes,
+                    cpuLoad: b.has_cpu != 0 ? b.cpu_load : nil,
+                    pressure: MemoryPressureLevel(rawValue: Int(b.pressure)) ?? .unknown,
+                    segment: Int(b.segment)
+                ))
+            }
+            return result
         }
-
-        var result: [HistoryBin] = []
-        var segment = 0
-        var previousKey: Int?
-        for group in groups {
-            if let previousKey, group.key != previousKey + 1 { segment += 1 }
-            previousKey = group.key
-            let items = group.items
-            let count = UInt64(items.count)
-            let cpu = items.map(\.cpuLoad).filter { $0 >= 0 }
-            let start = Date(timeIntervalSinceReferenceDate: Double(group.key) * slot)
-            result.append(HistoryBin(
-                start: start,
-                end: start.addingTimeInterval(slot),
-                usedBytes: items.reduce(0) { $0 + $1.usedBytes } / count,
-                swapBytes: items.map(\.swapBytes).max() ?? 0,
-                cpuLoad: cpu.isEmpty ? nil : cpu.reduce(0, +) / Double(cpu.count),
-                pressure: items.map(\.pressureLevel).max { $0.rawValue < $1.rawValue } ?? .unknown,
-                segment: segment
-            ))
-        }
-        return result
     }
 }
 

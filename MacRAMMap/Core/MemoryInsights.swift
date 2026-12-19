@@ -15,6 +15,9 @@
 
 import Foundation
 import AppKit
+#if SWIFT_PACKAGE
+import MachHelpers
+#endif
 
 // MARK: - Output Types
 
@@ -324,23 +327,29 @@ final class MemoryInsightsEngine {
         for (pid, history) in footprintHistory {
             let samples = history.samples
             guard samples.count >= leakMinSamples,
-                  let first = samples.first, let last = samples.last,
-                  last.time.timeIntervalSince(first.time) >= leakMinSpan,
-                  last.bytes > first.bytes,
-                  last.bytes - first.bytes >= leakMinGrowth,
-                  Double(last.bytes) >= Double(max(first.bytes, 1)) * leakMinRatio
+                  let first = samples.first, let last = samples.last
             else { continue }
 
-            // Mostly monotonic growth…
-            var nonNegative = 0
-            for i in 1..<samples.count where samples[i].bytes >= samples[i - 1].bytes {
-                nonNegative += 1
+            let isLeak = withUnsafeTemporaryAllocation(of: Double.self, capacity: samples.count) { times in
+                withUnsafeTemporaryAllocation(of: UInt64.self, capacity: samples.count) { bytes in
+                    for i in samples.indices {
+                        times[i] = samples[i].time.timeIntervalSinceReferenceDate
+                        bytes[i] = samples[i].bytes
+                    }
+                    return mrm_rs_detect_leak(
+                        times.baseAddress,
+                        bytes.baseAddress,
+                        samples.count,
+                        leakMinSamples,
+                        leakMinSpan,
+                        leakMinGrowth,
+                        leakMinRatio,
+                        leakMonotonicFraction,
+                        0.95
+                    )
+                }
             }
-            guard Double(nonNegative) / Double(samples.count - 1) >= leakMonotonicFraction else { continue }
-
-            // …and still near its peak (not something that already released memory).
-            let peak = samples.map(\.bytes).max() ?? last.bytes
-            guard Double(last.bytes) >= Double(peak) * 0.95 else { continue }
+            guard isLeak else { continue }
 
             suspects.append(LeakSuspect(
                 pid: pid,

@@ -17,13 +17,26 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      - name: Ensure Rust universal targets
+        run: |
+          if command -v rustup >/dev/null 2>&1; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
+
       - name: Toolchain
         run: |
           xcodebuild -version
           swift --version
+          rustc --version
+          cargo --version
 
-      - name: Unit tests
-        run: swift test
+      - name: Rust core tests
+        run: cargo test --manifest-path rust/macrammap_core/Cargo.toml
+
+      - name: Build Rust core (native) & Swift unit tests
+        run: |
+          ./rust/build.sh
+          swift test
 
       - name: Build universal app (arm64 + x86_64)
         run: ./build.sh --universal
