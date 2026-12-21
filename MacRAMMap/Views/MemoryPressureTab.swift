@@ -13,10 +13,19 @@ struct MemoryPressureTab: View {
     let viewModel: MemoryMonitorViewModel
 
     private struct RatePoint: Identifiable {
-        let id = UUID()
+        let id: Int64
         let timestamp: Date
         let series: String
         let value: Double
+
+        init(timestamp: Date, seriesIndex: Int, series: String, value: Double) {
+            // Deterministic ID lets Swift Charts diff marks in-place instead of
+            // tearing down and reallocating the chart tree every poll.
+            self.id = (Int64(timestamp.timeIntervalSinceReferenceDate * 1000) << 3) | Int64(seriesIndex & 7)
+            self.timestamp = timestamp
+            self.series = series
+            self.value = value
+        }
     }
 
     var body: some View {
@@ -147,41 +156,46 @@ struct MemoryPressureTab: View {
     // MARK: - Charts
 
     private var pagingChart: some View {
-        let points = viewModel.activityHistory.flatMap { sample in
-            [
-                RatePoint(timestamp: sample.timestamp, series: String(localized: "Đọc trang"), value: sample.pageinsPerSecond),
-                RatePoint(timestamp: sample.timestamp, series: "Ghi trang", value: sample.pageoutsPerSecond),
-                RatePoint(timestamp: sample.timestamp, series: String(localized: "Swap vào"), value: sample.swapinsPerSecond),
-                RatePoint(timestamp: sample.timestamp, series: "Swap ra", value: sample.swapoutsPerSecond),
-            ]
+        let sRead = String(localized: "Đọc trang")
+        let sSwapIn = String(localized: "Swap vào")
+        var points: [RatePoint] = []
+        points.reserveCapacity(viewModel.activityHistory.count * 4)
+        for sample in viewModel.activityHistory {
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 0, series: sRead, value: sample.pageinsPerSecond))
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 1, series: "Ghi trang", value: sample.pageoutsPerSecond))
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 2, series: sSwapIn, value: sample.swapinsPerSecond))
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 3, series: "Swap ra", value: sample.swapoutsPerSecond))
         }
         return chartCard(
             title: String(localized: "Phân trang & swap"),
             points: points,
             colors: [
-                String(localized: "Đọc trang"): MemoryColors.pageins,
+                sRead: MemoryColors.pageins,
                 "Ghi trang": MemoryColors.pageouts,
-                String(localized: "Swap vào"): MemoryColors.swapins,
+                sSwapIn: MemoryColors.swapins,
                 "Swap ra": MemoryColors.swapouts,
             ]
         )
     }
 
     private var compressionChart: some View {
-        let points = viewModel.activityHistory.flatMap { sample in
-            [
-                RatePoint(timestamp: sample.timestamp, series: String(localized: "Nén"), value: sample.compressionsPerSecond),
-                RatePoint(timestamp: sample.timestamp, series: String(localized: "Giải nén"), value: sample.decompressionsPerSecond),
-                RatePoint(timestamp: sample.timestamp, series: String(localized: "Cấp phát mới"), value: sample.zeroFillsPerSecond),
-            ]
+        let sComp = String(localized: "Nén")
+        let sDecomp = String(localized: "Giải nén")
+        let sZero = String(localized: "Cấp phát mới")
+        var points: [RatePoint] = []
+        points.reserveCapacity(viewModel.activityHistory.count * 3)
+        for sample in viewModel.activityHistory {
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 4, series: sComp, value: sample.compressionsPerSecond))
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 5, series: sDecomp, value: sample.decompressionsPerSecond))
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 6, series: sZero, value: sample.zeroFillsPerSecond))
         }
         return chartCard(
             title: String(localized: "Nén & cấp phát bộ nhớ"),
             points: points,
             colors: [
-                String(localized: "Nén"): MemoryColors.compress,
-                String(localized: "Giải nén"): MemoryColors.decompress,
-                String(localized: "Cấp phát mới"): MemoryColors.zeroFills,
+                sComp: MemoryColors.compress,
+                sDecomp: MemoryColors.decompress,
+                sZero: MemoryColors.zeroFills,
             ]
         )
     }

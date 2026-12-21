@@ -9,7 +9,8 @@
 //    • Generation-validated `(pid, start_time, uid, comm, name)` metadata cache
 //      in Rust skips `proc_pidpath` and path/bundle parsing on cache hits.
 //    • Persistent `uid → username` cache backed by `getpwuid_r`.
-//    • Multi-threaded parallel kernel walk (up to 4 workers) across all PIDs.
+//    • Single-threaded stack-buffered kernel walk (< 1 ms warm) by default
+//      to avoid per-thread OS stack and libmalloc magazine overhead.
 //    • Intra-batch deduplicated UTF-8 string arena decoded once per unique
 //      `(offset, len)` on the Swift side so helper processes share String buffers.
 //

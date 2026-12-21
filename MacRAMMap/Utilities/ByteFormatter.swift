@@ -9,6 +9,10 @@
 //  decimal comma, dot grouping — "12,7 GB", "1.073.741.824 byte", "62,5%";
 //  in English "12.7 GB", "1,073,741,824 bytes".
 //
+//  Pure stack-buffer ASCII formatting avoids warming up Foundation/ICU
+//  `FormatStyle` / `UNumberFormatter` tables (~1 MB of dirty heap) and
+//  eliminates temporary ObjC allocations during table/menu-bar updates.
+//
 
 import Foundation
 
@@ -52,23 +56,100 @@ enum ByteFormatter {
         "\(formatExact(bytes)) (\(formatAdaptive(bytes)))"
     }
 
-    // MARK: - Number Helpers
+    // MARK: - Number Helpers (Zero-ICU Stack Formatting)
 
     /// Follows the interface language (see AppLanguage).
     static let locale = AppLanguage.numberLocale
 
-    /// A number with a fixed count of decimals, Vietnamese style ("12,7").
+    private static let decimalSep: UInt8 = AppLanguage.isVietnamese ? 0x2C /* ',' */ : 0x2E /* '.' */
+    private static let groupSep: UInt8   = AppLanguage.isVietnamese ? 0x2E /* '.' */ : 0x2C /* ',' */
+
+    /// A number with a fixed count of decimals, matching the interface locale
+    /// (`12,7` in Vietnamese, `12.7` in English) using half-to-even rounding.
     static func number(_ value: Double, decimals: Int) -> String {
-        value.formatted(
-            .number
-                .precision(.fractionLength(decimals))
-                .locale(locale)
-        )
+        guard value.isFinite else { return "0" }
+        let d = max(0, min(decimals, 6))
+        var scale: Double = 1
+        var intScale: UInt64 = 1
+        for _ in 0..<d {
+            scale *= 10
+            intScale *= 10
+        }
+
+        let isNeg = value < 0
+        let scaled = (Swift.abs(value) * scale).rounded(.toNearestOrEven)
+        guard scaled < Double(UInt64.max) else {
+            return String(format: "%.*f", d, value)
+        }
+        let mag = UInt64(scaled)
+        let intPart = d > 0 ? (mag / intScale) : mag
+        let fracPart = d > 0 ? (mag % intScale) : 0
+
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 48) { buf in
+            var pos = buf.count
+
+            // Fractional digits (written right-to-left).
+            if d > 0 {
+                var rem = fracPart
+                for _ in 0..<d {
+                    pos -= 1
+                    buf[pos] = 0x30 &+ UInt8(rem % 10)
+                    rem /= 10
+                }
+                pos -= 1
+                buf[pos] = decimalSep
+            }
+
+            // Integer digits with 3-digit grouping (written right-to-left).
+            var n = intPart
+            var groupCount = 0
+            repeat {
+                if groupCount == 3 {
+                    pos -= 1
+                    buf[pos] = groupSep
+                    groupCount = 0
+                }
+                pos -= 1
+                buf[pos] = 0x30 &+ UInt8(n % 10)
+                n /= 10
+                groupCount += 1
+            } while n > 0
+
+            if isNeg && mag > 0 {
+                pos -= 1
+                buf[pos] = 0x2D /* '-' */
+            }
+            return String(decoding: UnsafeBufferPointer(rebasing: buf[pos..<buf.count]), as: UTF8.self)
+        }
     }
 
-    /// An integer with dot grouping ("1.234.567").
+    /// An integer with locale grouping ("1.234.567" / "1,234,567").
     static func integer<T: BinaryInteger>(_ value: T) -> String {
-        Int64(clamping: value).formatted(.number.locale(locale))
+        let clamped = Int64(clamping: value)
+        let isNeg = clamped < 0
+        var n = clamped.magnitude
+
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 32) { buf in
+            var pos = buf.count
+            var groupCount = 0
+            repeat {
+                if groupCount == 3 {
+                    pos -= 1
+                    buf[pos] = groupSep
+                    groupCount = 0
+                }
+                pos -= 1
+                buf[pos] = 0x30 &+ UInt8(n % 10)
+                n /= 10
+                groupCount += 1
+            } while n > 0
+
+            if isNeg {
+                pos -= 1
+                buf[pos] = 0x2D /* '-' */
+            }
+            return String(decoding: UnsafeBufferPointer(rebasing: buf[pos..<buf.count]), as: UTF8.self)
+        }
     }
 
     // MARK: - Rate Formatting
@@ -166,9 +247,20 @@ enum ByteFormatter {
 // MARK: - Address Formatting
 
 extension ByteFormatter {
-    /// Format a virtual memory address as "0x00007FF8A1234000".
+    private static let hexChars: [UInt8] = Array("0123456789ABCDEF".utf8)
+
+    /// Format a virtual memory address as "0x00007FF8A1234000" without ObjC bridging.
     static func formatAddress(_ address: UInt64) -> String {
-        String(format: "0x%016llX", address)
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 18) { buf in
+            buf[0] = 0x30 /* '0' */
+            buf[1] = 0x78 /* 'x' */
+            var v = address
+            for i in stride(from: 17, through: 2, by: -1) {
+                buf[i] = hexChars[Int(v & 0xF)]
+                v >>= 4
+            }
+            return String(decoding: buf, as: UTF8.self)
+        }
     }
 
     /// Format an address range: "0x...1000 – 0x...2000".

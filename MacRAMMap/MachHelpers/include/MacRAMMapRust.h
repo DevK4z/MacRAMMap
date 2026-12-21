@@ -121,6 +121,7 @@ typedef struct MrmCpuTracker MrmCpuTracker;
 /// Create a stateful per-process CPU% tracker (free with mrm_rs_cpu_tracker_free).
 MrmCpuTracker *mrm_rs_cpu_tracker_new(void);
 void mrm_rs_cpu_tracker_free(MrmCpuTracker *tracker);
+void mrm_rs_cpu_tracker_shrink(MrmCpuTracker *tracker);
 
 /// Collect all readable processes using generation-validated metadata caching
 /// and arena-packed interned strings. If `tracker` is non-NULL, populates
@@ -137,6 +138,9 @@ void mrm_rs_free_process_batch(MrmProcessBatch batch);
 
 /// Clear cached process metadata (primarily for testing/benchmarking).
 void mrm_rs_clear_process_cache(void);
+
+/// Shrink spare capacity in Rust process and UID caches.
+void mrm_rs_shrink_caches(void);
 
 /// Look up a username for `uid` using the persistent Rust UID cache.
 /// Writes UTF-8 bytes into `out_buf` (no NUL terminator) and returns length.
@@ -194,6 +198,98 @@ MrmHistoryBinList mrm_rs_history_bins(const MrmHistorySample *samples,
                                       double slot_secs);
 
 void mrm_rs_free_history_bins(MrmHistoryBinList list);
+
+// ─── Compact Insights Time-Series Store ──────────────────────────────────────
+
+typedef struct MrmInsightsStore MrmInsightsStore;
+
+typedef struct {
+    double   time_ref_secs;
+    uint64_t bytes;
+} MrmFootprintPoint;
+
+typedef struct {
+    const MrmFootprintPoint *points;
+    size_t                   count;
+    void                    *_opaque;
+} MrmFootprintPointList;
+
+typedef struct {
+    int32_t  pid;
+    uint32_t name_off;
+    uint32_t name_len;
+    uint32_t _pad;
+    uint64_t start_bytes;
+    uint64_t current_bytes;
+    double   duration_secs;
+} MrmLeakRecord;
+
+typedef struct {
+    const MrmLeakRecord *records;
+    size_t               count;
+    const uint8_t       *strings;
+    size_t               strings_len;
+    void                *_opaque;
+} MrmLeakList;
+
+MrmInsightsStore *mrm_rs_insights_new(void);
+void mrm_rs_insights_free(MrmInsightsStore *store);
+void mrm_rs_insights_shrink(MrmInsightsStore *store);
+void mrm_rs_insights_forget(MrmInsightsStore *store, const int32_t *pids, size_t count);
+
+void mrm_rs_insights_record_cpu(MrmInsightsStore *store,
+                                double            now_ref_secs,
+                                const int32_t    *pids,
+                                const uint64_t   *cpu_nanos,
+                                size_t            count);
+
+void mrm_rs_insights_record_footprints(MrmInsightsStore *store,
+                                       double            now_ref_secs,
+                                       const int32_t    *pids,
+                                       const uint64_t   *footprints,
+                                       const uint8_t    *name_arena,
+                                       size_t            name_arena_len,
+                                       const uint32_t   *name_offs,
+                                       const uint32_t   *name_lens,
+                                       size_t            count);
+
+void mrm_rs_insights_record_group_footprints(MrmInsightsStore *store,
+                                             double            now_ref_secs,
+                                             const uint8_t    *key_arena,
+                                             size_t            key_arena_len,
+                                             const uint32_t   *key_offs,
+                                             const uint32_t   *key_lens,
+                                             const uint64_t   *footprints,
+                                             size_t            count);
+
+bool mrm_rs_insights_cpu_window(const MrmInsightsStore *store,
+                                double                  min_window_secs,
+                                double                 *out_window_secs);
+
+bool mrm_rs_insights_avg_cpu_for_pids(const MrmInsightsStore *store,
+                                      const int32_t          *pids,
+                                      size_t                  count,
+                                      double                  min_window_secs,
+                                      double                 *out_avg_pct);
+
+MrmLeakList mrm_rs_insights_detect_leaks(const MrmInsightsStore *store,
+                                         size_t                  min_samples,
+                                         double                  min_span_secs,
+                                         uint64_t                min_growth_bytes,
+                                         double                  min_ratio,
+                                         double                  monotonic_fraction,
+                                         double                  peak_ratio);
+
+void mrm_rs_free_leak_list(MrmLeakList list);
+
+MrmFootprintPointList mrm_rs_insights_get_pid_history(const MrmInsightsStore *store,
+                                                      int32_t                 pid);
+
+MrmFootprintPointList mrm_rs_insights_get_group_history(const MrmInsightsStore *store,
+                                                        const uint8_t          *key,
+                                                        size_t                  key_len);
+
+void mrm_rs_free_footprint_points(MrmFootprintPointList list);
 
 // ─── Leak Detection Kernel ───────────────────────────────────────────────────
 

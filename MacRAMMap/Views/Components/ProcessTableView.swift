@@ -210,7 +210,8 @@ struct ProcessTableView: NSViewRepresentable {
 
             if newSorted == sortedProcesses && newFlags == flaggedPIDs {
                 // Nothing changed (e.g. SwiftUI re-render) — skip the reload.
-            } else if newSorted.map(\.pid) == sortedProcesses.map(\.pid) {
+            } else if newSorted.count == sortedProcesses.count
+                        && zip(newSorted, sortedProcesses).allSatisfy({ $0.pid == $1.pid }) {
                 // Same rows in the same order: refresh only the visible cells.
                 sortedProcesses = newSorted
                 flaggedPIDs = newFlags

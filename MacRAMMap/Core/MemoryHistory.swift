@@ -117,22 +117,26 @@ final class MemoryHistoryStore {
     }
 
     nonisolated private static func write(_ samples: [HistorySample], to url: URL) {
-        do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(samples).write(to: url, options: .atomic)
-        } catch {
-            // History is a convenience: losing a save is not worth a dialog.
+        autoreleasepool {
+            do {
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(samples).write(to: url, options: .atomic)
+            } catch {
+                // History is a convenience: losing a save is not worth a dialog.
+            }
         }
     }
 
     private func load() {
-        guard let fileURL,
-              let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([HistorySample].self, from: data)
-        else { return }
-        samples = decoded.sorted { $0.time < $1.time }
-        prune(now: Date())
+        autoreleasepool {
+            guard let fileURL,
+                  let data = try? Data(contentsOf: fileURL),
+                  let decoded = try? JSONDecoder().decode([HistorySample].self, from: data)
+            else { return }
+            samples = decoded.sorted { $0.time < $1.time }
+            prune(now: Date())
+        }
     }
 
     private func prune(now: Date) {

@@ -44,16 +44,19 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The language the interface is shown in right now.
-    static var current: AppLanguage {
+    /// The language the interface is shown in right now (cached once; changing
+    /// language requires a relaunch).
+    static let current: AppLanguage = {
         Bundle.main.preferredLocalizations.first?.hasPrefix("vi") == true ? .vi : .en
-    }
+    }()
+
+    static let isVietnamese: Bool = current == .vi
 
     /// Number formatting that matches the interface: "12,7 GB" in Vietnamese,
     /// "12.7 GB" in English.
-    static var numberLocale: Locale {
-        current == .vi ? Locale(identifier: "vi_VN") : Locale(identifier: "en_US")
-    }
+    static let numberLocale: Locale = {
+        isVietnamese ? Locale(identifier: "vi_VN") : Locale(identifier: "en_US")
+    }()
 
     /// Quits and opens the app again (a new language needs a fresh start).
     @MainActor

@@ -74,12 +74,12 @@ struct MemorySnapshotFile: Codable, Sendable {
         return file
     }
 
-    /// "MacRAMMap 2026-12-10 09.30.macrammap"
+    /// "MacRAMMap 2026-12-10 09.30.macrammap" without allocating a DateFormatter.
     static func suggestedFileName(for date: Date, extension ext: String = "macrammap", prefix: String = "MacRAMMap") -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH.mm"
-        return "\(prefix) \(formatter.string(from: date)).\(ext)"
+        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        @inline(__always) func pad2(_ v: Int) -> String { v < 10 ? "0\(v)" : "\(v)" }
+        let y = c.year ?? 2000
+        return "\(prefix) \(y)-\(pad2(c.month ?? 1))-\(pad2(c.day ?? 1)) \(pad2(c.hour ?? 0)).\(pad2(c.minute ?? 0)).\(ext)"
     }
 }
 

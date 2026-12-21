@@ -128,6 +128,10 @@ actor TelemetryCollectorActor {
     func collectDiskStatus() -> DiskStatus? {
         SystemMemoryCollector.getStartupDiskStatus()
     }
+
+    func shrink() {
+        mrm_rs_cpu_tracker_shrink(cpuTracker)
+    }
 }
 
 // MARK: - ViewModel
@@ -221,11 +225,15 @@ final class MemoryMonitorViewModel {
     /// ContentView applies it and sets it back to nil.
     var requestedScreen: ContentView.Screen?
     var quitSuggestions: [QuitSuggestion] = []
-    var leakSuspects: [LeakSuspect] = []
+    var leakSuspects: [LeakSuspect] = [] {
+        didSet { leakSuspectPIDs = Set(leakSuspects.map(\.pid)) }
+    }
     var topApps: [ProcessMemoryInfo] = []
     /// Number on the sidebar's "Ứng dụng" item.
     private(set) var appsBadgeCount = 0
-    var leakSuspectPIDs: Set<Int32> { Set(leakSuspects.map(\.pid)) }
+    /// Cached PID set updated only when `leakSuspects` changes (avoids creating
+    /// hundreds of temporary Sets per ProcessesTab render).
+    @ObservationIgnored private(set) var leakSuspectPIDs: Set<Int32> = []
 
     /// Set by the main window while it can be seen (open, not minimised, not
     /// fully covered, on the current Space).
@@ -241,7 +249,33 @@ final class MemoryMonitorViewModel {
         guard open != isMainWindowOpen else { return }
         isMainWindowOpen = open
         applyActivationPolicy()
-        if !open { scheduleMemoryTrim() }
+        if !open {
+            releaseMainWindowMemory()
+        } else {
+            publishLatestToUI()
+        }
+    }
+
+    /// Drops state that only the main window displays, purges rasterized app
+    /// icons, shrinks Rust buffers, and returns freed pages to macOS.
+    private func releaseMainWindowMemory() {
+        processes.removeAll(keepingCapacity: false)
+        groupedProcesses.removeAll(keepingCapacity: false)
+        topCPUApps.removeAll(keepingCapacity: false)
+        historySamples.removeAll(keepingCapacity: false)
+        publishedHistoryVersion = -1
+        publishedMainInsightsVersion = -1
+        activityHistory.removeAll(keepingCapacity: false)
+        rates = .zero
+        pressureEvents.removeAll(keepingCapacity: false)
+        lastCleanResult = nil
+        snapshotComparison = nil
+        selectedProcessPID = nil
+        AppIconCache.clear()
+        insights.shrink()
+        mrm_rs_shrink_caches()
+        Task { await collector.shrink() }
+        scheduleMemoryTrim(after: 1.5)
     }
 
     /// Cài đặt → "Ẩn khỏi Dock khi đóng cửa sổ chính": with the window
@@ -273,8 +307,11 @@ final class MemoryMonitorViewModel {
     /// Newest snapshot, kept even while no view shows it: alerts and the
     /// menu bar icon always use it.
     @ObservationIgnored private var latestSnapshot: SystemMemorySnapshot?
-    /// Insights computed while nothing was on screen, not yet shown.
-    @ObservationIgnored private var hasUnpublishedInsights = false
+    /// Insights version bumped on each ingest so the menu bar panel and the
+    /// main window can each publish only the slices they display.
+    @ObservationIgnored private var insightsVersion = 0
+    @ObservationIgnored private var publishedMenuInsightsVersion = -1
+    @ObservationIgnored private var publishedMainInsightsVersion = -1
     var notificationsEnabled: Bool {
         get { notificationsEnabledStorage }
         set { notificationsEnabledStorage = newValue; alertNotifier.isEnabled = newValue }
@@ -375,7 +412,8 @@ final class MemoryMonitorViewModel {
         setupNotificationObservers()
         alertNotifier.resolveTarget = { [unowned self] pid in self.alertTarget(for: pid) }
         alertNotifier.onResponse = { [weak self] response in self?.handleNotificationResponse(response) }
-        insights.ignoredKeys = Set(ignoredApps.map(\.key))
+        ignoredKeySet = Set(ignoredApps.map(\.key))
+        insights.ignoredKeys = ignoredKeySet
         startBackgroundMonitor()
         // A saved auto-refresh setting: didSet does not run for the initial value.
         if pollingInterval != .manual { reschedulePolling() }
@@ -697,6 +735,7 @@ final class MemoryMonitorViewModel {
     /// Apps the user chose to leave alone: no quit suggestion and no leak,
     /// CPU or over-limit warning. Sorted by name, saved in UserDefaults.
     private(set) var ignoredApps: [IgnoredApp] = IgnoreListStore.load()
+    @ObservationIgnored private var ignoredKeySet: Set<String> = []
 
     /// A row's ignore-list key: its app's (a helper counts as its app), or
     /// nil when it has no stable identity.
@@ -706,13 +745,13 @@ final class MemoryMonitorViewModel {
 
     func isIgnored(_ row: ProcessMemoryInfo) -> Bool {
         guard let key = ignoreKey(for: row) else { return false }
-        return ignoredApps.contains { $0.key == key }
+        return ignoredKeySet.contains(key)
     }
 
     func ignore(_ row: ProcessMemoryInfo) {
         let app = appRow(containing: row.pid) ?? row
         guard let key = IgnoreListStore.key(for: app),
-              !ignoredApps.contains(where: { $0.key == key })
+              !ignoredKeySet.contains(key)
         else { return }
         let name = IgnoreListStore.name(for: app)
         ignoredApps.append(IgnoredApp(key: key, name: name))
@@ -725,7 +764,7 @@ final class MemoryMonitorViewModel {
     }
 
     func unignore(key: String) {
-        guard ignoredApps.contains(where: { $0.key == key }) else { return }
+        guard ignoredKeySet.contains(key) else { return }
         ignoredApps.removeAll { $0.key == key }
         ignoredAppsChanged()
     }
@@ -733,7 +772,7 @@ final class MemoryMonitorViewModel {
     /// Adds an .app picked in Cài đặt.
     func ignoreApp(at url: URL) {
         let key = url.standardizedFileURL.path
-        guard !ignoredApps.contains(where: { $0.key == key }) else { return }
+        guard !ignoredKeySet.contains(key) else { return }
         let name = (url.lastPathComponent as NSString).deletingPathExtension
         ignoredApps.append(IgnoredApp(key: key, name: name))
         ignoredAppsChanged()
@@ -742,8 +781,9 @@ final class MemoryMonitorViewModel {
     private func ignoredAppsChanged() {
         ignoredApps.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         IgnoreListStore.save(ignoredApps)
-        insights.ignoredKeys = Set(ignoredApps.map(\.key))
-        hasUnpublishedInsights = true
+        ignoredKeySet = Set(ignoredApps.map(\.key))
+        insights.ignoredKeys = ignoredKeySet
+        insightsVersion &+= 1
         publishLatestToUI()
     }
 
@@ -1022,22 +1062,26 @@ final class MemoryMonitorViewModel {
                         let payload = try await self.collector.collectSystemAndProcesses(includeProcesses: wantProcesses)
                         snapshot = payload.snapshot
                         if wantProcesses {
-                            self.lastProcessCollection = payload.snapshot.timestamp
-                            self.ingestInsights(payload.processes,
-                                                groups: ProcessMemoryCollector.groupByApp(payload.processes),
-                                                at: payload.snapshot.timestamp)
+                            autoreleasepool {
+                                self.lastProcessCollection = payload.snapshot.timestamp
+                                self.ingestInsights(payload.processes,
+                                                    groups: ProcessMemoryCollector.groupByApp(payload.processes),
+                                                    at: payload.snapshot.timestamp)
+                            }
                         }
                         self.acceptLiveSnapshot(payload.snapshot)
                     }
-                    self.alertNotifier.evaluate(
-                        snapshot: snapshot,
-                        pressure: snapshot.pressureLevel != .unknown ? snapshot.pressureLevel : self.livePressureLevel,
-                        topApps: Array(self.insights.latestGroups.prefix(8)),
-                        leaks: self.insights.leakSuspects,
-                        hogs: self.insights.cpuHogs,
-                        disk: self.diskStatus,
-                        ignoredKeys: self.insights.ignoredKeys
-                    )
+                    autoreleasepool {
+                        self.alertNotifier.evaluate(
+                            snapshot: snapshot,
+                            pressure: snapshot.pressureLevel != .unknown ? snapshot.pressureLevel : self.livePressureLevel,
+                            topApps: Array(self.insights.latestGroups.prefix(8)),
+                            leaks: self.insights.leakSuspects,
+                            hogs: self.insights.cpuHogs,
+                            disk: self.diskStatus,
+                            ignoredKeys: self.insights.ignoredKeys
+                        )
+                    }
                 } catch {
                     // Transient sysctl/Mach failure — try again next tick.
                 }
@@ -1071,6 +1115,7 @@ final class MemoryMonitorViewModel {
         memoryTrimTask = Task.detached(priority: .utility) {
             if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
             guard !Task.isCancelled else { return }
+            mrm_rs_shrink_caches()
             _ = malloc_zone_pressure_relief(nil, 0)
         }
     }
@@ -1079,7 +1124,7 @@ final class MemoryMonitorViewModel {
         insights.ingest(processes, groups: groups, at: time) { [unowned self] in
             self.terminationBlockReason(for: $0)
         }
-        hasUnpublishedInsights = true
+        insightsVersion &+= 1
         publishLatestToUI()
     }
 
@@ -1111,24 +1156,27 @@ final class MemoryMonitorViewModel {
             liveSnapshot = latest
             if liveCPULoad != latestCPULoad { liveCPULoad = latestCPULoad }
         }
-        if history.version != publishedHistoryVersion {
+        if isMainWindowVisible && history.version != publishedHistoryVersion {
             publishedHistoryVersion = history.version
             historySamples = history.samples
         }
-        if hasUnpublishedInsights {
-            hasUnpublishedInsights = false
+        if insightsVersion != publishedMenuInsightsVersion {
+            publishedMenuInsightsVersion = insightsVersion
             if quitSuggestions != insights.suggestions { quitSuggestions = insights.suggestions }
             if leakSuspects != insights.leakSuspects { leakSuspects = insights.leakSuspects }
             if cpuHogs != insights.cpuHogs { cpuHogs = insights.cpuHogs }
             let top = Array(insights.latestGroups.prefix(8))
             if topApps != top { topApps = top }
+            let badge = quitSuggestions.count + leakSuspects.count
+            if appsBadgeCount != badge { appsBadgeCount = badge }
+        }
+        if isMainWindowVisible && insightsVersion != publishedMainInsightsVersion {
+            publishedMainInsightsVersion = insightsVersion
             let busiest = Array(insights.latestGroups
                 .filter { $0.cpuPercent >= 0.1 }
                 .sorted { $0.cpuPercent > $1.cpuPercent }
                 .prefix(6))
             if topCPUApps != busiest { topCPUApps = busiest }
-            let badge = quitSuggestions.count + leakSuspects.count
-            if appsBadgeCount != badge { appsBadgeCount = badge }
         }
         updatePerformanceBadge()
     }
@@ -1216,7 +1264,15 @@ final class MemoryMonitorViewModel {
 
     /// A window or the menu bar panel just appeared or disappeared.
     private func uiVisibilityChanged() {
-        guard isAnyUIVisible else { return }
+        guard isAnyUIVisible else {
+            if !isMainWindowOpen {
+                // Menu bar panel just closed while main window is also closed:
+                // drop cached popover icons and hand freed pages back to macOS.
+                AppIconCache.clear()
+                scheduleMemoryTrim(after: 1.5)
+            }
+            return
+        }
         publishLatestToUI()
         // What was published may be up to 5 s old: read fresh counters now.
         if isMainWindowVisible && pollingInterval != .manual {
@@ -1323,6 +1379,14 @@ final class MemoryMonitorViewModel {
                 )
                 if self.pressureEvents.count > 100 {
                     self.pressureEvents.removeLast(self.pressureEvents.count - 100)
+                }
+                // Under system memory pressure, trim our own caches at once so
+                // the monitor itself stays as small as possible.
+                if mapped == .warning || mapped == .critical {
+                    AppIconCache.clear()
+                    self.insights.shrink()
+                    Task { await self.collector.shrink() }
+                    self.scheduleMemoryTrim(after: 0)
                 }
             }
             }

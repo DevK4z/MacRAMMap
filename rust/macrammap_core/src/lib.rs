@@ -1,4 +1,4 @@
-//! Native Rust performance core for MacRAMMap.
+//! Native Rust performance & low-memory core for MacRAMMap.
 //! Exports a clean C ABI declared in `MacRAMMap/MachHelpers/include/MacRAMMapRust.h`.
 
 pub mod csv;
@@ -10,6 +10,7 @@ pub mod system;
 
 use crate::csv::{MrmByteBuffer, MrmCsvProcessInput};
 use crate::history::{MrmHistoryBinList, MrmHistorySample, MrmHistorySummary};
+use crate::insights::{MrmFootprintPointList, MrmInsightsStore, MrmLeakList};
 use crate::process::{MrmCpuTracker, MrmProcessBatch};
 use crate::system::{MrmCpuTicks, MrmSystemSnapshot};
 
@@ -63,6 +64,13 @@ pub unsafe extern "C" fn mrm_rs_cpu_tracker_free(tracker: *mut MrmCpuTracker) {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mrm_rs_cpu_tracker_shrink(tracker: *mut MrmCpuTracker) {
+    if !tracker.is_null() {
+        (*tracker).shrink();
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mrm_rs_collect_all_processes(
     tracker: *mut MrmCpuTracker,
 ) -> MrmProcessBatch {
@@ -87,6 +95,11 @@ pub unsafe extern "C" fn mrm_rs_free_process_batch(batch: MrmProcessBatch) {
 #[no_mangle]
 pub extern "C" fn mrm_rs_clear_process_cache() {
     process::clear_process_cache();
+}
+
+#[no_mangle]
+pub extern "C" fn mrm_rs_shrink_caches() {
+    process::shrink_caches();
 }
 
 #[no_mangle]
@@ -143,7 +156,247 @@ pub unsafe extern "C" fn mrm_rs_free_history_bins(list: MrmHistoryBinList) {
     history::free_history_bins(list);
 }
 
-// ─── Leak Detection FFI ──────────────────────────────────────────────────────
+// ─── Compact Insights Time-Series Store FFI ──────────────────────────────────
+
+#[no_mangle]
+pub extern "C" fn mrm_rs_insights_new() -> *mut MrmInsightsStore {
+    Box::into_raw(Box::new(MrmInsightsStore::new()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_free(store: *mut MrmInsightsStore) {
+    if !store.is_null() {
+        drop(Box::from_raw(store));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_shrink(store: *mut MrmInsightsStore) {
+    if !store.is_null() {
+        (*store).shrink();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_forget(
+    store: *mut MrmInsightsStore,
+    pids: *const i32,
+    count: usize,
+) {
+    if store.is_null() || pids.is_null() || count == 0 {
+        return;
+    }
+    (*store).forget(std::slice::from_raw_parts(pids, count));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_record_cpu(
+    store: *mut MrmInsightsStore,
+    now_ref_secs: f64,
+    pids: *const i32,
+    cpu_nanos: *const u64,
+    count: usize,
+) {
+    if store.is_null() || pids.is_null() || cpu_nanos.is_null() || count == 0 {
+        return;
+    }
+    (*store).record_cpu(
+        now_ref_secs,
+        std::slice::from_raw_parts(pids, count),
+        std::slice::from_raw_parts(cpu_nanos, count),
+    );
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_record_footprints(
+    store: *mut MrmInsightsStore,
+    now_ref_secs: f64,
+    pids: *const i32,
+    footprints: *const u64,
+    name_arena: *const u8,
+    name_arena_len: usize,
+    name_offs: *const u32,
+    name_lens: *const u32,
+    count: usize,
+) {
+    if store.is_null() || pids.is_null() || footprints.is_null() || count == 0 {
+        return;
+    }
+    let pid_slice = std::slice::from_raw_parts(pids, count);
+    let fp_slice = std::slice::from_raw_parts(footprints, count);
+    let arena = if name_arena.is_null() || name_arena_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(name_arena, name_arena_len)
+    };
+    let offs = std::slice::from_raw_parts(name_offs, count);
+    let lens = std::slice::from_raw_parts(name_lens, count);
+
+    let mut names: Vec<&str> = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = offs[i] as usize;
+        let end = start.saturating_add(lens[i] as usize).min(arena.len());
+        let s = if start <= end {
+            std::str::from_utf8(&arena[start..end]).unwrap_or("")
+        } else {
+            ""
+        };
+        names.push(s);
+    }
+    (*store).record_footprints(now_ref_secs, pid_slice, fp_slice, &names);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_record_group_footprints(
+    store: *mut MrmInsightsStore,
+    now_ref_secs: f64,
+    key_arena: *const u8,
+    key_arena_len: usize,
+    key_offs: *const u32,
+    key_lens: *const u32,
+    footprints: *const u64,
+    count: usize,
+) {
+    if store.is_null() || footprints.is_null() || count == 0 {
+        return;
+    }
+    let fp_slice = std::slice::from_raw_parts(footprints, count);
+    let arena = if key_arena.is_null() || key_arena_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(key_arena, key_arena_len)
+    };
+    let offs = std::slice::from_raw_parts(key_offs, count);
+    let lens = std::slice::from_raw_parts(key_lens, count);
+
+    let mut keys: Vec<&str> = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = offs[i] as usize;
+        let end = start.saturating_add(lens[i] as usize).min(arena.len());
+        let s = if start <= end {
+            std::str::from_utf8(&arena[start..end]).unwrap_or("")
+        } else {
+            ""
+        };
+        keys.push(s);
+    }
+    (*store).record_group_footprints(now_ref_secs, &keys, fp_slice);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_cpu_window(
+    store: *const MrmInsightsStore,
+    min_window_secs: f64,
+    out_window_secs: *mut f64,
+) -> bool {
+    if store.is_null() {
+        return false;
+    }
+    match (*store).cpu_window(min_window_secs) {
+        Some(w) => {
+            if !out_window_secs.is_null() {
+                *out_window_secs = w;
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_avg_cpu_for_pids(
+    store: *const MrmInsightsStore,
+    pids: *const i32,
+    count: usize,
+    min_window_secs: f64,
+    out_avg_pct: *mut f64,
+) -> bool {
+    if store.is_null() || pids.is_null() || count == 0 {
+        return false;
+    }
+    match (*store).avg_cpu_for_pids(std::slice::from_raw_parts(pids, count), min_window_secs) {
+        Some(avg) => {
+            if !out_avg_pct.is_null() {
+                *out_avg_pct = avg;
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mrm_rs_insights_detect_leaks(
+    store: *const MrmInsightsStore,
+    min_samples: usize,
+    min_span_secs: f64,
+    min_growth_bytes: u64,
+    min_ratio: f64,
+    monotonic_fraction: f64,
+    peak_ratio: f64,
+) -> MrmLeakList {
+    if store.is_null() {
+        return MrmLeakList {
+            records: std::ptr::null(),
+            count: 0,
+            strings: std::ptr::null(),
+            strings_len: 0,
+            _opaque: std::ptr::null_mut(),
+        };
+    }
+    (*store).detect_all_leaks(
+        min_samples,
+        min_span_secs,
+        min_growth_bytes,
+        min_ratio,
+        monotonic_fraction,
+        peak_ratio,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_free_leak_list(list: MrmLeakList) {
+    insights::free_leak_list(list);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_get_pid_history(
+    store: *const MrmInsightsStore,
+    pid: i32,
+) -> MrmFootprintPointList {
+    if store.is_null() {
+        return MrmFootprintPointList {
+            points: std::ptr::null(),
+            count: 0,
+            _opaque: std::ptr::null_mut(),
+        };
+    }
+    (*store).pid_history_points(pid)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_get_group_history(
+    store: *const MrmInsightsStore,
+    key: *const u8,
+    key_len: usize,
+) -> MrmFootprintPointList {
+    if store.is_null() || key.is_null() || key_len == 0 {
+        return MrmFootprintPointList {
+            points: std::ptr::null(),
+            count: 0,
+            _opaque: std::ptr::null_mut(),
+        };
+    }
+    let slice = std::slice::from_raw_parts(key, key_len);
+    let key_str = std::str::from_utf8(slice).unwrap_or("");
+    (*store).group_history_points(key_str)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_free_footprint_points(list: MrmFootprintPointList) {
+    insights::free_footprint_points(list);
+}
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
@@ -261,6 +514,9 @@ mod tests {
         assert!(batch2.count > 0);
         unsafe { process::free_process_batch(batch2) };
 
+        tracker.shrink();
+        process::shrink_caches();
+
         let own = unsafe { shim::mrm_shim_getpid() };
         let single = process::collect_single_process(own);
         assert_eq!(single.count, 1);
@@ -322,30 +578,43 @@ mod tests {
     }
 
     #[test]
-    fn leak_detection_matches_thresholds() {
+    fn insights_store_tracks_ring_leaks_and_cpu() {
         let mib = 1024 * 1024u64;
-        let times: Vec<f64> = (0..12).map(|i| (i as f64) * 60.0).collect();
-        let bytes: Vec<u64> = (0..12).map(|i| (400 + i * 50) * mib).collect();
-        assert!(insights::detect_leak(
-            &times,
-            &bytes,
-            10,
-            600.0,
-            300 * mib,
-            1.5,
-            0.8,
-            0.95
-        ));
-        assert!(!insights::detect_leak(
-            &times[..5],
-            &bytes[..5],
-            10,
-            600.0,
-            300 * mib,
-            1.5,
-            0.8,
-            0.95
-        ));
+        let mut store = MrmInsightsStore::new();
+        for k in 0..12 {
+            let t = 1_800_000_000.0 + (k as f64) * 60.0;
+            store.record_cpu(t, &[90_001, 90_002], &[0, (k as u64) * 60_000_000_000]);
+            store.record_footprints(
+                t,
+                &[90_001, 90_002],
+                &[(400 + k as u64 * 50) * mib, 20 * mib],
+                &["Leaky", "spin"],
+            );
+            store.record_group_footprints(t, &["/Applications/Leaky.app"], &[(400 + k as u64 * 50) * mib]);
+        }
+
+        let avg = store.avg_cpu_for_pids(&[90_002], 90.0).expect("window should be ready");
+        assert!((avg - 100.0).abs() < 0.1);
+
+        let leaks = store.detect_all_leaks(10, 600.0, 300 * mib, 1.5, 0.8, 0.95);
+        assert_eq!(leaks.count, 1);
+        unsafe {
+            let rec = &*leaks.records;
+            assert_eq!(rec.pid, 90_001);
+            assert_eq!(rec.current_bytes - rec.start_bytes, 550 * mib);
+            insights::free_leak_list(leaks);
+        }
+
+        let pts = store.group_history_points("/Applications/Leaky.app");
+        assert_eq!(pts.count, 12);
+        unsafe { insights::free_footprint_points(pts) };
+
+        store.forget(&[90_001]);
+        let leaks_after = store.detect_all_leaks(10, 600.0, 300 * mib, 1.5, 0.8, 0.95);
+        assert_eq!(leaks_after.count, 0);
+        unsafe { insights::free_leak_list(leaks_after) };
+
+        store.shrink();
     }
 
     #[test]

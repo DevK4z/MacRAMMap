@@ -74,7 +74,6 @@ private struct OverviewHeroCard: View {
                 VStack(spacing: 0) {
                     Text(verbatim: ByteFormatter.formatPercentRounded(part: s.usedBytes, whole: s.totalPhysicalMemory))
                         .font(.system(size: 38, weight: .bold, design: .rounded).monospacedDigit())
-                        .contentTransition(.numericText())
                     Text("đang dùng")
                         .font(.caption)
                         .foregroundStyle(.secondary)
