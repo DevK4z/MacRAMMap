@@ -93,4 +93,6 @@ int mrm_get_proc_pidfdinfo(int pid,
                             void *buffer,
                             int buffersize);
 
+#include "MacRAMMapRust.h"
+
 #endif /* MachHelpers_h */

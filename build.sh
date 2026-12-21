@@ -73,6 +73,13 @@ rm -rf "$ICONSET"
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$APP/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$APP/Contents/Info.plist"
 
+# ── Rust Core (libmacrammap_core.a) ─────────────────────────────────────────
+if [ "$UNIVERSAL" = 1 ]; then
+  MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" "$SCRIPT_DIR/rust/build.sh" --universal
+else
+  MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" "$SCRIPT_DIR/rust/build.sh" --arch "${ARCHS[0]}"
+fi
+
 # ── Compile, one architecture at a time ─────────────────────────────────────
 SWIFT_SOURCES=(
   "$SRC/MacRAMMapApp.swift"
@@ -87,6 +94,7 @@ SWIFT_SOURCES=(
 BINARIES=()
 for arch in "${ARCHS[@]}"; do
   ARCH_DIR="$OBJ_DIR/$arch"
+  RUST_LIB="$SCRIPT_DIR/rust/target/macrammap/$arch/libmacrammap_core.a"
   mkdir -p "$ARCH_DIR"
 
   echo "▶ [$arch] Compiling MachHelpers.c..."
@@ -107,6 +115,7 @@ for arch in "${ARCHS[@]}"; do
     -import-objc-header "$SRC/MacRAMMap-Bridging-Header.h" \
     -o "$ARCH_DIR/MacRAMMap" \
     "$ARCH_DIR/MachHelpers.o" \
+    "$RUST_LIB" \
     "${SWIFT_SOURCES[@]}"
 
   BINARIES+=("$ARCH_DIR/MacRAMMap")

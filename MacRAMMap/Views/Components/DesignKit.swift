@@ -291,6 +291,12 @@ extension MemoryPressureLevel {
 enum AppIconCache {
     private static var cache: [String: NSImage] = [:]
 
+    /// Drop every cached icon bitmap (called when the main window closes or
+    /// macOS signals memory pressure).
+    static func clear() {
+        cache.removeAll(keepingCapacity: false)
+    }
+
     /// Symbol for background processes (daemons, CLI tools, agents), drawn
     /// faint so that real apps stand out. Template image: tint it.
     static let backgroundProcessSymbol: NSImage = {
@@ -307,42 +313,48 @@ enum AppIconCache {
         return icon(forPath: path, size: size)
     }
 
-    /// The icon of the file or .app at `path`, drawn at `size` points.
+    /// The icon of the file or .app at `path`, drawn at one of two canonical
+    /// sizes (`24 pt` for tables/lists/menu bar, `44 pt` for the inspector) so
+    /// each app is rasterized at most once per size class instead of 5–6 times.
     static func icon(forPath path: String, size: CGFloat) -> NSImage? {
-        let key = "\(Int(size.rounded())) \(path)"
+        let bucket: CGFloat = size > 28 ? 44 : 24
+        let key = bucket > 28 ? "L|\(path)" : "S|\(path)"
         if let cached = cache[key] { return cached }
-        // Apps come and go over days of uptime; a few KB each, but bounded.
-        if cache.count >= 500 { cache.removeAll() }
-        let image = render(NSWorkspace.shared.icon(forFile: path), points: size)
+        // Bound strictly so days of uptime never accumulate stale app icons.
+        if cache.count >= 96 { cache.removeAll(keepingCapacity: false) }
+        // autoreleasepool immediately drops the 1024×1024 ICNS NSImage (~4 MB)
+        // returned by NSWorkspace instead of keeping it until the runloop drains.
+        let image: NSImage = autoreleasepool {
+            render(NSWorkspace.shared.icon(forFile: path), points: bucket)
+        }
         cache[key] = image
         return image
     }
 
-    /// `source` drawn into one bitmap per screen scale, so the full-size
-    /// original can be released.
+    /// Rasterize `source` at the active display scale only (not both 1× and 2×)
+    /// so the full-size original can be released immediately.
     private static func render(_ source: NSImage, points: CGFloat) -> NSImage {
         let size = NSSize(width: points, height: points)
         let image = NSImage(size: size)
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return source }
-        for scale in [1.0, 2.0] {
-            let pixels = Int((points * scale).rounded())
-            guard pixels > 0,
-                  let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
-                                          bytesPerRow: 0, space: colorSpace,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else { continue }
-            context.interpolationQuality = .high
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-            source.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
-                        from: .zero, operation: .sourceOver, fraction: 1)
-            NSGraphicsContext.restoreGraphicsState()
-            guard let bitmap = context.makeImage() else { continue }
-            let rep = NSBitmapImageRep(cgImage: bitmap)
-            rep.size = size
-            image.addRepresentation(rep)
-        }
-        return image.representations.isEmpty ? source : image
+        let scale = max(1.0, min(2.0, (NSScreen.main?.backingScaleFactor ?? 2.0).rounded()))
+        let pixels = Int((points * scale).rounded())
+        guard pixels > 0,
+              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return source }
+        context.interpolationQuality = .high
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        source.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
+                    from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let bitmap = context.makeImage() else { return source }
+        let rep = NSBitmapImageRep(cgImage: bitmap)
+        rep.size = size
+        image.addRepresentation(rep)
+        return image
     }
 }
 
@@ -376,9 +388,22 @@ struct AppIconView: View {
 // MARK: - Formatting Helpers
 
 enum DisplayFormat {
-    /// "14:05:09" (Vietnamese) or "2:05:09 PM" (English).
+    /// "14:05:09" (Vietnamese) or "2:05:09 PM" (English) without allocating ICU formatters.
     static func time(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(AppLanguage.numberLocale))
+        let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+        let h = comps.hour ?? 0
+        let m = comps.minute ?? 0
+        let s = comps.second ?? 0
+        let mm = m < 10 ? "0\(m)" : "\(m)"
+        let ss = s < 10 ? "0\(s)" : "\(s)"
+        if AppLanguage.isVietnamese {
+            let hh = h < 10 ? "0\(h)" : "\(h)"
+            return "\(hh):\(mm):\(ss)"
+        } else {
+            let suffix = h >= 12 ? "PM" : "AM"
+            let h12 = h % 12 == 0 ? 12 : h % 12
+            return "\(h12):\(mm):\(ss) \(suffix)"
+        }
     }
 }
 

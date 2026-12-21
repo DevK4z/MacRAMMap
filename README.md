@@ -1,8 +1,8 @@
 # MacRAMMap
 
-Ứng dụng theo dõi RAM cho macOS 14 trở lên, viết bằng SwiftUI/AppKit (Swift 6). Giao diện tiếng Việt và tiếng Anh.
+Ứng dụng theo dõi RAM cho macOS 14 trở lên, viết bằng SwiftUI/AppKit (Swift 6) kết hợp lõi thu thập & phân tích hiệu năng cao bằng **Rust** (`rust/macrammap_core`). Giao diện tiếng Việt và tiếng Anh.
 
-*A RAM monitor for macOS 14+, in Vietnamese and English.*
+*A RAM monitor for macOS 14+, built with SwiftUI/AppKit (Swift 6) and a native Rust telemetry core, in Vietnamese and English.*
 
 ## Tính năng
 
@@ -32,10 +32,10 @@ Tải bản mới nhất ở [Releases](../../releases). Ứng dụng chưa đư
 
 ## Build
 
-Cần Xcode (Swift 6).
+Cần Xcode (Swift 6) và Rust (`cargo`, thêm `x86_64-apple-darwin` nếu build `--universal`).
 
 ```sh
-./build.sh               # kiến trúc của máy này (nhanh, khi phát triển)
+./build.sh               # kiến trúc của máy này (tự build Rust core + Swift app)
 ./build.sh --universal   # Apple silicon + Intel (arm64 + x86_64)
 ```
 
@@ -44,10 +44,11 @@ Kết quả: `build/MacRAMMap.app`.
 ## Kiểm thử
 
 ```sh
-swift test
+cargo test --manifest-path rust/macrammap_core/Cargo.toml
+./rust/build.sh && swift test
 ```
 
-`Package.swift` chỉ biên dịch phần logic không phụ thuộc giao diện (định dạng số, lịch sử, kiểm tra hiệu năng, phát hiện rò rỉ / ngốn CPU, snapshot, CSV) cùng các hàm C trong `MacRAMMap/MachHelpers`. GitHub Actions (`.github/workflows/build.yml`) chạy test và build bản universal ở mỗi lần push.
+`rust/macrammap_core` không dùng dependency ngoài (zero external crates), chịu trách nhiệm thu thập tiến trình song song kèm cache metadata theo `(pid, start_time)`, cache UID, tính % CPU, tổng hợp/chia bin lịch sử, phát hiện rò rỉ và xuất CSV. `Package.swift` biên dịch phần logic Swift không phụ thuộc giao diện liên kết với `libmacrammap_core.a`. GitHub Actions (`.github/workflows/build.yml`) chạy cả Rust test, Swift test và build bản universal ở mỗi lần push.
 
 ## Ngôn ngữ
 

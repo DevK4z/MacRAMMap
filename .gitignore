@@ -4,3 +4,5 @@ build/
 xcuserdata/
 .build/
 .swiftpm/
+rust/target/
+rust/macrammap_core/target/

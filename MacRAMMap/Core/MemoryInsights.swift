@@ -9,12 +9,16 @@
 //  and keeps each app's and process's footprint over the last ~75 minutes
 //  for the inspector's chart.
 //
-//  Fed by MemoryMonitorViewModel (UI refreshes + the lightweight background
-//  monitor). All state lives on the main actor; ingest work is O(processes).
+//  All long-running time-series buffers (per-PID rings, per-app rings, and
+//  CPU snapshots) live in the compact Rust `MrmInsightsStore` (8 bytes/sample,
+//  flat sorted CPU snapshots) to minimize RAM footprint and heap fragmentation.
 //
 
 import Foundation
 import AppKit
+#if SWIFT_PACKAGE
+import MachHelpers
+#endif
 
 // MARK: - Output Types
 
@@ -89,8 +93,6 @@ final class MemoryInsightsEngine {
     private let recentlyUsedWindow: TimeInterval = 5 * 60         // skip apps used < 5 min ago
     private let minCPUWindow: TimeInterval = 20                   // need ≥ 20 s of CPU data
 
-    private let leakSampleSpacing: TimeInterval = 50              // one footprint sample / ~min
-    private let leakMaxSamples = 90                               // ≈ 1.5 h of history
     private let leakMinSamples = 10                               // ≥ 10 samples
     private let leakMinSpan: TimeInterval = 10 * 60               // spanning ≥ 10 min
     private let leakMinGrowth: UInt64 = 300 * 1_048_576           // ≥ 300 MB growth
@@ -103,18 +105,10 @@ final class MemoryInsightsEngine {
     private let hogMinWindow: TimeInterval = 90                   // busy for ≥ 1.5 min
 
     // ── State ──────────────────────────────────────────────────────────────
-    private struct FootprintSample { let time: Date; let bytes: UInt64 }
-    private struct FootprintHistory { var name: String; var samples: [FootprintSample] }
-    private struct CPUSnapshot { let time: Date; let cpuByPID: [Int32: UInt64] }
-
-    private var footprintHistory: [Int32: FootprintHistory] = [:]
-    /// The same samples for app rows (as grouped in "Theo ứng dụng"), keyed
-    /// by app rather than PID so the line goes on across a restart.
-    private struct GroupHistory { var samples: [FootprintSample]; var lastSeen: Date }
-    private var groupHistory: [String: GroupHistory] = [:]
-    private var cpuSnapshots: [CPUSnapshot] = []
+    /// Compact Rust time-series store (owns per-PID rings, per-group rings, and CPU snapshots).
+    nonisolated(unsafe) private let store: OpaquePointer? = mrm_rs_insights_new()
     private var lastActivation: [Int32: Date] = [:]
-    private var activationObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var activationObserver: NSObjectProtocol?
 
     /// Latest app-grouped process list (for menu bar "Top apps").
     private(set) var latestGroups: [ProcessMemoryInfo] = []
@@ -128,9 +122,8 @@ final class MemoryInsightsEngine {
     var ignoredKeys: Set<String> = [] {
         didSet { if ignoredKeys != oldValue { applyIgnoreList() } }
     }
-    /// Each process's app key at the last walk, to match leaks (found per
-    /// process, often in a helper) against the ignore list.
-    private var keyByPID: [Int32: String] = [:]
+    /// App key of each leak suspect PID, kept only for the active suspects.
+    private var leakKeyByPID: [Int32: String] = [:]
 
     init() {
         let now = Date()
@@ -150,6 +143,22 @@ final class MemoryInsightsEngine {
         }
     }
 
+    deinit {
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+        }
+        mrm_rs_insights_free(store)
+    }
+
+    /// Release spare buffer capacity in the Rust store and prune stale activation records.
+    func shrink() {
+        mrm_rs_insights_shrink(store)
+        if lastActivation.count > 64 {
+            let cutoff = Date().addingTimeInterval(-3600)
+            lastActivation = lastActivation.filter { $0.value >= cutoff }
+        }
+    }
+
     // MARK: - Ingest
 
     /// Feed a fresh, ungrouped process list. `blockReason` says which groups
@@ -163,20 +172,14 @@ final class MemoryInsightsEngine {
         lastIngest = now
         latestGroups = groups.sorted { $0.physicalFootprint > $1.physicalFootprint }
 
-        recordCPU(processes, at: now)
-        recordFootprints(processes, at: now)
-        recordGroupFootprints(groups, at: now)
+        let nowSecs = now.timeIntervalSinceReferenceDate
+        recordProcessTelemetry(processes, at: nowSecs)
+        recordGroupFootprints(groups, at: nowSecs)
 
-        var keys = [Int32: String](minimumCapacity: processes.count)
-        for proc in processes { keys[proc.pid] = Self.historyKey(for: proc) }
-        keyByPID = keys
-
-        let cpuPercentByPID = averageCPUPercent(now: now)
         leakSuspects = detectLeaks(processes: processes)
         cpuHogs = detectCPUHogs(groups: groups)
         suggestions = buildSuggestions(
             groups: groups,
-            cpuPercentByPID: cpuPercentByPID,
             now: now,
             blockReason: blockReason
         )
@@ -188,7 +191,7 @@ final class MemoryInsightsEngine {
         guard !ignoredKeys.isEmpty else { return }
         suggestions.removeAll { ignoredKeys.contains(Self.historyKey(for: $0.group)) }
         cpuHogs.removeAll { ignoredKeys.contains(Self.historyKey(for: $0.group)) }
-        leakSuspects.removeAll { keyByPID[$0.pid].map(ignoredKeys.contains) ?? false }
+        leakSuspects.removeAll { leakKeyByPID[$0.pid].map(ignoredKeys.contains) ?? false }
     }
 
     /// Forgets processes that were just quit or are restarting, so neither
@@ -198,88 +201,136 @@ final class MemoryInsightsEngine {
         leakSuspects.removeAll { pids.contains($0.pid) }
         suggestions.removeAll { pids.contains($0.group.pid) }
         cpuHogs.removeAll { pids.contains($0.group.pid) }
-        for pid in pids { footprintHistory[pid] = nil }
-    }
-
-    // MARK: - CPU
-
-    private func recordCPU(_ processes: [ProcessMemoryInfo], at now: Date) {
-        if let last = cpuSnapshots.last, now.timeIntervalSince(last.time) < 4 { return }
-        var map: [Int32: UInt64] = [:]
-        map.reserveCapacity(processes.count)
-        for proc in processes { map[proc.pid] = proc.cpuTimeNanos }
-        cpuSnapshots.append(CPUSnapshot(time: now, cpuByPID: map))
-        // Keep ~3 minutes of CPU snapshots.
-        cpuSnapshots.removeAll { now.timeIntervalSince($0.time) > 180 }
-    }
-
-    /// CPU % per PID averaged from the oldest kept snapshot to the newest.
-    /// Returns nil when there is not yet enough history.
-    private func averageCPUPercent(now: Date) -> [Int32: Double]? {
-        guard let oldest = cpuSnapshots.first, let newest = cpuSnapshots.last,
-              newest.time.timeIntervalSince(oldest.time) >= minCPUWindow else { return nil }
-        let elapsedNs = newest.time.timeIntervalSince(oldest.time) * 1_000_000_000
-        var result: [Int32: Double] = [:]
-        for (pid, cpuNow) in newest.cpuByPID {
-            guard let cpuThen = oldest.cpuByPID[pid], cpuNow >= cpuThen else { continue }
-            result[pid] = Double(cpuNow - cpuThen) / elapsedNs * 100
+        for pid in pids { leakKeyByPID[pid] = nil }
+        let arr = Array(pids)
+        arr.withUnsafeBufferPointer { buf in
+            mrm_rs_insights_forget(store, buf.baseAddress, buf.count)
         }
-        return result
+    }
+
+    // MARK: - Recording into Compact Rust Store
+
+    private func recordProcessTelemetry(_ processes: [ProcessMemoryInfo], at nowSecs: Double) {
+        let count = processes.count
+        guard count > 0 else { return }
+
+        var nameArena: [UInt8] = []
+        nameArena.reserveCapacity(count * 16 + 1)
+
+        withUnsafeTemporaryAllocation(of: Int32.self, capacity: count) { pids in
+            withUnsafeTemporaryAllocation(of: UInt64.self, capacity: count) { cpuNanos in
+                withUnsafeTemporaryAllocation(of: UInt64.self, capacity: count) { footprints in
+                    withUnsafeTemporaryAllocation(of: UInt32.self, capacity: count) { nameOffs in
+                        withUnsafeTemporaryAllocation(of: UInt32.self, capacity: count) { nameLens in
+                            for i in 0..<count {
+                                let p = processes[i]
+                                pids[i] = p.pid
+                                cpuNanos[i] = p.cpuTimeNanos
+                                footprints[i] = p.physicalFootprint
+                                let off = nameArena.count
+                                nameArena.append(contentsOf: p.name.utf8)
+                                nameOffs[i] = UInt32(off)
+                                nameLens[i] = UInt32(nameArena.count - off)
+                            }
+                            if nameArena.isEmpty { nameArena.append(0) }
+
+                            mrm_rs_insights_record_cpu(store, nowSecs, pids.baseAddress, cpuNanos.baseAddress, count)
+                            nameArena.withUnsafeBufferPointer { arenaBuf in
+                                mrm_rs_insights_record_footprints(
+                                    store,
+                                    nowSecs,
+                                    pids.baseAddress,
+                                    footprints.baseAddress,
+                                    arenaBuf.baseAddress,
+                                    arenaBuf.count,
+                                    nameOffs.baseAddress,
+                                    nameLens.baseAddress,
+                                    count
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func recordGroupFootprints(_ groups: [ProcessMemoryInfo], at nowSecs: Double) {
+        let count = groups.count
+        guard count > 0 else { return }
+
+        var keyArena: [UInt8] = []
+        keyArena.reserveCapacity(count * 40 + 1)
+
+        withUnsafeTemporaryAllocation(of: UInt32.self, capacity: count) { keyOffs in
+            withUnsafeTemporaryAllocation(of: UInt32.self, capacity: count) { keyLens in
+                withUnsafeTemporaryAllocation(of: UInt64.self, capacity: count) { footprints in
+                    for i in 0..<count {
+                        let g = groups[i]
+                        let key = Self.historyKey(for: g)
+                        let off = keyArena.count
+                        keyArena.append(contentsOf: key.utf8)
+                        keyOffs[i] = UInt32(off)
+                        keyLens[i] = UInt32(keyArena.count - off)
+                        footprints[i] = g.physicalFootprint
+                    }
+                    if keyArena.isEmpty { keyArena.append(0) }
+
+                    keyArena.withUnsafeBufferPointer { arenaBuf in
+                        mrm_rs_insights_record_group_footprints(
+                            store,
+                            nowSecs,
+                            arenaBuf.baseAddress,
+                            arenaBuf.count,
+                            keyOffs.baseAddress,
+                            keyLens.baseAddress,
+                            footprints.baseAddress,
+                            count
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - CPU Hogs
+
+    private func averageCPU(for group: ProcessMemoryInfo, minWindow: TimeInterval) -> Double? {
+        var avg: Double = 0
+        if group.isGroup {
+            let ok = group.memberPIDs.withUnsafeBufferPointer { buf in
+                mrm_rs_insights_avg_cpu_for_pids(store, buf.baseAddress, buf.count, minWindow, &avg)
+            }
+            return ok ? avg : nil
+        } else {
+            var pid = group.pid
+            let ok = mrm_rs_insights_avg_cpu_for_pids(store, &pid, 1, minWindow, &avg)
+            return ok ? avg : nil
+        }
     }
 
     /// Apps whose average CPU over the kept window (1.5–3 min) is above the
     /// threshold and that are still busy now, busiest first.
     private func detectCPUHogs(groups: [ProcessMemoryInfo]) -> [CPUHog] {
-        guard let oldest = cpuSnapshots.first, let newest = cpuSnapshots.last else { return [] }
-        let window = newest.time.timeIntervalSince(oldest.time)
-        guard window >= hogMinWindow else { return [] }
+        var window: Double = 0
+        guard mrm_rs_insights_cpu_window(store, hogMinWindow, &window) else { return [] }
         let stored = UserDefaults.standard.double(forKey: Self.cpuHogThresholdKey)
         let threshold = stored > 0 ? stored : Self.defaultCPUHogThreshold
-        let elapsedNs = window * 1_000_000_000
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
 
         var hogs: [CPUHog] = []
         for group in groups {
             // Cheap first test: busy since the previous walk.
             guard group.cpuPercent >= threshold * 0.5 else { continue }
-            let members = group.isGroup ? group.memberPIDs : [group.pid]
-            var used: UInt64 = 0
-            for pid in members {
-                if let now = newest.cpuByPID[pid], let then = oldest.cpuByPID[pid], now >= then {
-                    used += now - then
-                }
-            }
-            let average = Double(used) / elapsedNs * 100
-            guard average >= threshold else { continue }
+            guard let average = averageCPU(for: group, minWindow: hogMinWindow),
+                  average >= threshold else { continue }
             hogs.append(CPUHog(group: group, cpuPercent: average, window: window,
                                isFrontmost: group.pid == frontPID))
         }
         return Array(hogs.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(5))
     }
 
-    // MARK: - Leak Detection
-
-    private func recordFootprints(_ processes: [ProcessMemoryInfo], at now: Date) {
-        var alive = Set<Int32>()
-        for proc in processes {
-            alive.insert(proc.pid)
-            var history = footprintHistory[proc.pid] ?? FootprintHistory(name: proc.name, samples: [])
-            if history.name != proc.name {
-                // PID was reused by a different program — start over.
-                history = FootprintHistory(name: proc.name, samples: [])
-            }
-            if let last = history.samples.last, now.timeIntervalSince(last.time) < leakSampleSpacing {
-                footprintHistory[proc.pid] = history
-                continue
-            }
-            history.samples.append(FootprintSample(time: now, bytes: proc.physicalFootprint))
-            if history.samples.count > leakMaxSamples {
-                history.samples.removeFirst(history.samples.count - leakMaxSamples)
-            }
-            footprintHistory[proc.pid] = history
-        }
-        footprintHistory = footprintHistory.filter { alive.contains($0.key) }
-    }
+    // MARK: - Leak Detection & History Retrieval
 
     /// Same key as ProcessMemoryCollector.groupByApp groups by.
     nonisolated static func historyKey(for group: ProcessMemoryInfo) -> String {
@@ -288,81 +339,97 @@ final class MemoryInsightsEngine {
         return "pid:\(group.pid)"
     }
 
-    private func recordGroupFootprints(_ groups: [ProcessMemoryInfo], at now: Date) {
-        for group in groups {
-            let key = Self.historyKey(for: group)
-            var history = groupHistory[key] ?? GroupHistory(samples: [], lastSeen: now)
-            history.lastSeen = now
-            if history.samples.last.map({ now.timeIntervalSince($0.time) >= leakSampleSpacing }) ?? true {
-                history.samples.append(FootprintSample(time: now, bytes: group.physicalFootprint))
-                if history.samples.count > leakMaxSamples {
-                    history.samples.removeFirst(history.samples.count - leakMaxSamples)
-                }
-            }
-            groupHistory[key] = history
-        }
-        // Forget apps gone for 10 minutes. A restart takes seconds, so the
-        // restarted app keeps its line (and shows the drop).
-        if groupHistory.count > groups.count {
-            groupHistory = groupHistory.filter { now.timeIntervalSince($0.value.lastSeen) < 600 }
-        }
-    }
-
     /// Footprint samples (one a minute, up to ~75 minutes) for a row of the
     /// Apps table: an app row while grouped by app, else the process.
     func footprintHistory(for row: ProcessMemoryInfo, grouped: Bool) -> [FootprintPoint] {
-        let samples = grouped
-            ? groupHistory[Self.historyKey(for: row)]?.samples
-            : footprintHistory[row.pid]?.samples
-        return (samples ?? []).map { FootprintPoint(time: $0.time, bytes: $0.bytes) }
+        let list: MrmFootprintPointList
+        if grouped {
+            let key = Self.historyKey(for: row)
+            list = key.utf8.withContiguousStorageIfAvailable { buf in
+                mrm_rs_insights_get_group_history(store, buf.baseAddress, buf.count)
+            } ?? {
+                let bytes = Array(key.utf8)
+                return bytes.withUnsafeBufferPointer { buf in
+                    mrm_rs_insights_get_group_history(store, buf.baseAddress, buf.count)
+                }
+            }()
+        } else {
+            list = mrm_rs_insights_get_pid_history(store, row.pid)
+        }
+        defer { mrm_rs_free_footprint_points(list) }
+
+        let count = Int(list.count)
+        guard count > 0, let ptr = list.points else { return [] }
+        let raw = UnsafeBufferPointer(start: ptr, count: count)
+        var points: [FootprintPoint] = []
+        points.reserveCapacity(count)
+        for i in 0..<count {
+            points.append(FootprintPoint(
+                time: Date(timeIntervalSinceReferenceDate: raw[i].time_ref_secs),
+                bytes: raw[i].bytes
+            ))
+        }
+        return points
     }
 
     private func detectLeaks(processes: [ProcessMemoryInfo]) -> [LeakSuspect] {
-        let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        let list = mrm_rs_insights_detect_leaks(
+            store,
+            leakMinSamples,
+            leakMinSpan,
+            leakMinGrowth,
+            leakMinRatio,
+            leakMonotonicFraction,
+            0.95
+        )
+        defer { mrm_rs_free_leak_list(list) }
+
+        let count = Int(list.count)
+        guard count > 0, let ptr = list.records else {
+            if !leakKeyByPID.isEmpty { leakKeyByPID.removeAll(keepingCapacity: false) }
+            return []
+        }
+
+        let records = UnsafeBufferPointer(start: ptr, count: count)
+        let arena = UnsafeBufferPointer(start: list.strings, count: Int(list.strings_len))
         var suspects: [LeakSuspect] = []
+        suspects.reserveCapacity(count)
+        var nextKeys: [Int32: String] = [:]
+        nextKeys.reserveCapacity(count)
 
-        for (pid, history) in footprintHistory {
-            let samples = history.samples
-            guard samples.count >= leakMinSamples,
-                  let first = samples.first, let last = samples.last,
-                  last.time.timeIntervalSince(first.time) >= leakMinSpan,
-                  last.bytes > first.bytes,
-                  last.bytes - first.bytes >= leakMinGrowth,
-                  Double(last.bytes) >= Double(max(first.bytes, 1)) * leakMinRatio
-            else { continue }
-
-            // Mostly monotonic growth…
-            var nonNegative = 0
-            for i in 1..<samples.count where samples[i].bytes >= samples[i - 1].bytes {
-                nonNegative += 1
+        for i in 0..<count {
+            let r = records[i]
+            let proc = processes.first { $0.pid == r.pid }
+            if let proc {
+                nextKeys[r.pid] = Self.historyKey(for: proc)
             }
-            guard Double(nonNegative) / Double(samples.count - 1) >= leakMonotonicFraction else { continue }
-
-            // …and still near its peak (not something that already released memory).
-            let peak = samples.map(\.bytes).max() ?? last.bytes
-            guard Double(last.bytes) >= Double(peak) * 0.95 else { continue }
-
+            let start = Int(r.name_off)
+            let end = start + Int(r.name_len)
+            let name = r.name_len > 0
+                ? String(decoding: UnsafeBufferPointer(rebasing: arena[start..<end]), as: UTF8.self)
+                : (proc?.name ?? "PID \(r.pid)")
             suspects.append(LeakSuspect(
-                pid: pid,
-                name: history.name,
-                appName: byPID[pid]?.appName,
-                startBytes: first.bytes,
-                currentBytes: last.bytes,
-                duration: last.time.timeIntervalSince(first.time)
+                pid: r.pid,
+                name: name,
+                appName: proc?.appName,
+                startBytes: r.start_bytes,
+                currentBytes: r.current_bytes,
+                duration: r.duration_secs
             ))
         }
-        return suspects.sorted { $0.growthBytes > $1.growthBytes }
+        leakKeyByPID = nextKeys
+        return suspects
     }
 
     // MARK: - Quit Suggestions
 
     private func buildSuggestions(
         groups: [ProcessMemoryInfo],
-        cpuPercentByPID: [Int32: Double]?,
         now: Date,
         blockReason: (ProcessMemoryInfo) -> String?
     ) -> [QuitSuggestion] {
-        guard let cpuPercentByPID else { return [] }
+        var window: Double = 0
+        guard mrm_rs_insights_cpu_window(store, minCPUWindow, &window) else { return [] }
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
 
         var result: [QuitSuggestion] = []
@@ -373,9 +440,8 @@ final class MemoryInsightsEngine {
                   app.activationPolicy == .regular
             else { continue }
 
-            let members = group.isGroup ? group.memberPIDs : [group.pid]
-            let cpu = members.reduce(0.0) { $0 + (cpuPercentByPID[$1] ?? 0) }
-            guard cpu < suggestionMaxCPU else { continue }
+            guard let cpu = averageCPU(for: group, minWindow: minCPUWindow),
+                  cpu < suggestionMaxCPU else { continue }
 
             let reason: String
             if let used = lastActivation[group.pid] {

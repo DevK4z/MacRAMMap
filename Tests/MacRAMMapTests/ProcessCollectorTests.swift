@@ -64,4 +64,27 @@ struct ProcessCollectorTests {
         #expect(node?.physicalFootprint == 120 * MiB)
         #expect(rows.count == 3)
     }
+
+    @Test func collectInfoForCurrentProcessSucceeds() throws {
+        let ownPID = getpid()
+        let info = try #require(ProcessMemoryCollector.collectInfo(for: ownPID))
+        #expect(info.pid == ownPID)
+        #expect(!info.name.isEmpty)
+        #expect(info.user == NSUserName())
+        #expect(!info.isRestricted)
+        #expect(info.physicalFootprint > 0)
+        #expect(info.executablePath != nil)
+    }
+
+    @Test func collectAllCountedPreservesMetadataAcrossCachedWalks() throws {
+        let ownPID = getpid()
+        let first = ProcessMemoryCollector.collectAllCounted()
+        let second = ProcessMemoryCollector.collectAllCounted()
+        let p1 = try #require(first.processes.first { $0.pid == ownPID })
+        let p2 = try #require(second.processes.first { $0.pid == ownPID })
+        #expect(p1.name == p2.name)
+        #expect(p1.user == p2.user)
+        #expect(p1.executablePath == p2.executablePath)
+        #expect(p1.appBundlePath == p2.appBundlePath)
+    }
 }

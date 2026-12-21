@@ -1,10 +1,14 @@
 // swift-tools-version: 6.0
 //
-// Unit tests for MacRAMMap's pure logic (`swift test`). The app itself is
-// built by build.sh; this package only compiles the model / core files that
-// do not depend on the UI, plus the C helpers.
+// Unit tests for MacRAMMap's pure logic (`./rust/build.sh && swift test`).
+// The app itself is built by build.sh; this package compiles the model / core
+// files that do not depend on the UI, plus the C helpers and Rust core library.
 
+import Foundation
 import PackageDescription
+
+let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
+let rustLibDir = "\(packageDir)/rust/target/macrammap"
 
 let package = Package(
     name: "MacRAMMap",
@@ -37,7 +41,10 @@ let package = Package(
                 "Core",
                 "Utilities",
             ],
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: [.swiftLanguageMode(.v6)],
+            linkerSettings: [
+                .unsafeFlags(["-L\(rustLibDir)", "-lmacrammap_core"]),
+            ]
         ),
         .testTarget(
             name: "MacRAMMapTests",
