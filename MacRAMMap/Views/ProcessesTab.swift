@@ -41,7 +41,9 @@ struct ProcessesTab: View {
                         },
                         onToggleIgnore: { row in
                             if viewModel.isIgnored(row) { viewModel.unignore(row) } else { viewModel.ignore(row) }
-                        }
+                        },
+                        limitGB: { viewModel.appLimit(for: $0) },
+                        onSetLimit: { viewModel.setAppLimit($1, for: $0) }
                     )
                     if filtered.isEmpty {
                         emptyState
@@ -63,7 +65,11 @@ struct ProcessesTab: View {
                             ? { viewModel.restartApp(selected) } : nil,
                         children: viewModel.groupByApp ? viewModel.memberProcesses(of: selected) : [],
                         childBlockReason: { viewModel.terminationBlockReason(for: $0) },
-                        onTerminateChild: { viewModel.terminateProcess($0, force: false) }
+                        onTerminateChild: { viewModel.terminateProcess($0, force: false) },
+                        allProcesses: viewModel.processes,
+                        limitGB: viewModel.appLimit(for: selected),
+                        onSetLimit: viewModel.ignoreKey(for: selected) == nil
+                            ? nil : { viewModel.setAppLimit($0, for: selected) }
                     )
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }

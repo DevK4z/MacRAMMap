@@ -28,6 +28,9 @@ struct ProcessTableView: NSViewRepresentable {
     /// or nil when the row cannot go on the list.
     var ignoreTarget: (ProcessMemoryInfo) -> (name: String, ignored: Bool)? = { _ in nil }
     var onToggleIgnore: (ProcessMemoryInfo) -> Void = { _ in }
+    /// The app's own RAM limit in GB (nil = the general one applies).
+    var limitGB: (ProcessMemoryInfo) -> Double? = { _ in nil }
+    var onSetLimit: (ProcessMemoryInfo, Double?) -> Void = { _, _ in }
 
     enum ColumnID: String, CaseIterable {
         case name, footprint, cpu, compressed, resident, wired, `private`, shared, purgeable, pid, user
@@ -478,6 +481,7 @@ struct ProcessTableView: NSViewRepresentable {
                     ? String(localized: "MacRAMMap sẽ lại gợi ý thoát và cảnh báo về ứng dụng này.")
                     : String(localized: "Không gợi ý thoát, không báo RAM tăng liên tục, ngốn CPU hay vượt ngưỡng cho ứng dụng này nữa.")
                 menu.addItem(item)
+                menu.addItem(limitItem(for: proc, name: target.name))
             }
 
             menu.addItem(.separator())
@@ -495,6 +499,30 @@ struct ProcessTableView: NSViewRepresentable {
             let copyPID = NSMenuItem(title: String(localized: "Sao chép PID"), action: #selector(copyPIDClicked), keyEquivalent: "")
             copyPID.target = self
             menu.addItem(copyPID)
+        }
+
+        /// "Báo khi … dùng quá ▸": the app's own RAM limit.
+        private func limitItem(for proc: ProcessMemoryInfo, name: String) -> NSMenuItem {
+            let current = parent.limitGB(proc)
+            let submenu = NSMenu()
+            func add(_ title: String, _ gb: Double?) {
+                let item = NSMenuItem(title: title, action: #selector(limitClicked(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = gb
+                item.state = current == gb ? .on : .off
+                submenu.addItem(item)
+            }
+            add(String(localized: "Theo ngưỡng chung"), nil)
+            submenu.addItem(.separator())
+            for gb in AppLimits.choices { add(AppLimits.title(gb: gb), gb) }
+            let item = NSMenuItem(title: String(localized: "Báo khi “\(name)” dùng quá"), action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            return item
+        }
+
+        @objc private func limitClicked(_ sender: NSMenuItem) {
+            guard let proc = clickedProcess else { return }
+            parent.onSetLimit(proc, sender.representedObject as? Double)
         }
 
         @objc private func quitClicked() {

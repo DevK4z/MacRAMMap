@@ -3,9 +3,9 @@
 //  MacRAMMap
 //
 //  Cài đặt (⌘,): open at login, what the menu bar shows and whether the
-//  Dock icon stays, which notifications to send (including a per-app RAM
-//  limit), the apps to leave alone, when an app counts as hogging the CPU,
-//  and the 24-hour history.
+//  Dock icon stays, the global shortcut, which notifications to send, RAM
+//  limits for all or single apps, the apps to leave alone, when an app
+//  counts as hogging the CPU, the 7-day history and updates.
 //
 
 import SwiftUI
@@ -74,7 +74,7 @@ struct SettingsView: View {
             } header: {
                 Text("Chung")
             } footer: {
-                Text("Để biểu tượng trên thanh menu, lịch sử 24 giờ và thông báo luôn hoạt động.")
+                Text("Để biểu tượng trên thanh menu, lịch sử và thông báo luôn hoạt động.")
             }
 
             Section {
@@ -83,11 +83,34 @@ struct SettingsView: View {
                         Text(verbatim: style.title).tag(style)
                     }
                 }
+                Toggle("Hiện thêm swap đang dùng", isOn: $viewModel.menuBarShowsSwap)
                 Toggle("Ẩn khỏi Dock khi đóng cửa sổ chính", isOn: $viewModel.hidesDockIconWhenClosed)
             } header: {
                 Text("Thanh menu")
             } footer: {
-                Text("CPU là mức dùng của cả máy, mọi nhân gộp lại (0–100%). Biểu tượng đổi thành dấu cảnh báo khi RAM thiếu. Khi ẩn khỏi Dock, mở lại cửa sổ bằng biểu tượng trên thanh menu.")
+                Text("CPU là mức dùng của cả máy, mọi nhân gộp lại (0–100%). Biểu tượng đổi thành dấu cảnh báo khi RAM thiếu; chấm và thanh mini đổi từ xanh sang cam rồi đỏ. Khi ẩn khỏi Dock, mở lại cửa sổ bằng biểu tượng trên thanh menu.")
+            }
+
+            Section {
+                Toggle("Bật phím tắt toàn cục", isOn: $viewModel.isHotkeyEnabled)
+                Group {
+                    LabeledContent("Tổ hợp phím") { HotkeyRecorder(viewModel: viewModel) }
+                    Picker("Khi bấm", selection: $viewModel.hotkeyAction) {
+                        ForEach(HotkeyAction.allCases) { action in
+                            Text(verbatim: action.title).tag(action)
+                        }
+                    }
+                }
+                .disabled(!viewModel.isHotkeyEnabled)
+                if viewModel.isHotkeyTaken {
+                    Text("macOS không nhận tổ hợp này, có thể ứng dụng khác đang dùng. Hãy chọn tổ hợp khác.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            } header: {
+                Text("Phím tắt")
+            } footer: {
+                Text("Dùng được trong mọi ứng dụng. MacRAMMap chỉ nhận đúng tổ hợp này, không đọc các phím khác.")
             }
 
             Section {
@@ -114,6 +137,27 @@ struct SettingsView: View {
             }
 
             Section {
+                if viewModel.appLimits.isEmpty {
+                    Text("Chưa có ứng dụng nào.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(viewModel.appLimits) { limit in
+                        appLimitRow(limit)
+                    }
+                }
+                Button("Thêm ứng dụng…") {
+                    for url in pickApps(title: String(localized: "Chọn ứng dụng để đặt ngưỡng RAM"), prompt: String(localized: "Thêm")) {
+                        viewModel.addAppLimit(forAppAt: url)
+                    }
+                }
+            } header: {
+                Text("Ngưỡng RAM riêng")
+            } footer: {
+                Text("Thay cho ngưỡng chung với từng ứng dụng, kể cả khi ngưỡng chung đang tắt. Đặt nhanh bằng menu chuột phải ở màn hình Ứng dụng.")
+            }
+            .disabled(!viewModel.notificationsEnabled)
+
+            Section {
                 if viewModel.ignoredApps.isEmpty {
                     Text("Chưa có ứng dụng nào.")
                         .foregroundStyle(.secondary)
@@ -122,7 +166,11 @@ struct SettingsView: View {
                         ignoredAppRow(app)
                     }
                 }
-                Button("Thêm ứng dụng…") { pickAppsToIgnore() }
+                Button("Thêm ứng dụng…") {
+                    for url in pickApps(title: String(localized: "Chọn ứng dụng để bỏ qua"), prompt: String(localized: "Bỏ qua")) {
+                        viewModel.ignoreApp(at: url)
+                    }
+                }
             } header: {
                 Text("Danh sách bỏ qua")
             } footer: {
@@ -143,17 +191,19 @@ struct SettingsView: View {
             }
 
             Section {
-                Button("Xoá lịch sử 24 giờ…", role: .destructive) { confirmClearHistory = true }
+                Button("Xoá lịch sử…", role: .destructive) { confirmClearHistory = true }
             } header: {
                 Text("Lịch sử")
             } footer: {
-                Text("Ghi mỗi phút vào thư mục Application Support, chỉ giữ 24 giờ gần nhất.")
+                Text("Ghi mỗi phút vào thư mục Application Support, giữ 7 ngày gần nhất (khoảng 240 KB).")
             }
+
+            updateSection
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 760)
         .onAppear { loginStatus = SMAppService.mainApp.status }
-        .confirmationDialog("Xoá lịch sử 24 giờ?", isPresented: $confirmClearHistory) {
+        .confirmationDialog("Xoá lịch sử 7 ngày?", isPresented: $confirmClearHistory) {
             Button("Xoá", role: .destructive) { viewModel.clearHistory() }
             Button("Huỷ", role: .cancel) {}
         } message: {
@@ -161,25 +211,73 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Updates
+
+    @ViewBuilder
+    private var updateSection: some View {
+        @Bindable var updates = viewModel.updates
+        Section {
+            Toggle("Tự kiểm tra mỗi ngày", isOn: $updates.isAutomatic)
+            HStack {
+                updateStatus
+                Spacer()
+                Button("Kiểm tra cập nhật…") {
+                    Task {
+                        await updates.checkNow()
+                        // The changelog is a sheet of the main window.
+                        if updates.isSheetShown { viewModel.showMainWindow() }
+                    }
+                }
+                .disabled(updates.status == .checking)
+            }
+        } header: {
+            Text("Cập nhật")
+        } footer: {
+            Text("Hỏi GitHub về bản phát hành mới nhất, nhiều nhất 24 giờ một lần. Không gửi dữ liệu nào về máy của bạn và không tự cài.")
+        }
+    }
+
+    private var updateStatus: some View {
+        let updates = viewModel.updates
+        return Group {
+            switch updates.status {
+            case .checking:
+                Text("Đang kiểm tra cập nhật…")
+            case .upToDate:
+                Text(verbatim: String(localized: "Bạn đang dùng bản mới nhất (\(updates.currentVersion))."))
+            case .failed(let reason):
+                Text(verbatim: reason).foregroundStyle(.orange)
+            case .idle:
+                Text(verbatim: updates.release.map { String(localized: "Có bản mới: MacRAMMap \($0.version)") }
+                     ?? String(localized: "Phiên bản \(updates.currentVersion)"))
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+    }
+
+    // MARK: - App Rows
+
+    private func appLimitRow(_ limit: AppMemoryLimit) -> some View {
+        HStack(spacing: 8) {
+            appIdentity(name: limit.name, app: IgnoredApp(key: limit.key, name: limit.name))
+            Spacer()
+            AppLimitMenu(limitGB: limit.gb) { viewModel.setAppLimit($0, key: limit.key, name: limit.name) }
+                .fixedSize()
+            Button {
+                viewModel.setAppLimit(nil, key: limit.key, name: limit.name)
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.borderless)
+            .help("Bỏ ngưỡng riêng: ứng dụng này theo ngưỡng chung")
+        }
+    }
+
     private func ignoredAppRow(_ app: IgnoredApp) -> some View {
         HStack(spacing: 8) {
-            if app.isAppBundle, let icon = AppIconCache.icon(forPath: app.path, size: 18) {
-                Image(nsImage: icon)
-                    .resizable()
-                    .frame(width: 18, height: 18)
-            } else {
-                Image(systemName: "gearshape")
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 18, height: 18)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: app.name)
-                Text(verbatim: app.path)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
+            appIdentity(name: app.name, app: app)
             Spacer()
             Button {
                 viewModel.unignore(key: app.key)
@@ -192,16 +290,38 @@ struct SettingsView: View {
         }
     }
 
-    private func pickAppsToIgnore() {
+    /// Icon, name and path of an app on one of the lists.
+    private func appIdentity(name: String, app: IgnoredApp) -> some View {
+        HStack(spacing: 8) {
+            if app.isAppBundle, let icon = AppIconCache.icon(forPath: app.path, size: 18) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 18, height: 18)
+            } else {
+                Image(systemName: "gearshape")
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 18, height: 18)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: name)
+                Text(verbatim: app.path)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+    }
+
+    private func pickApps(title: String, prompt: String) -> [URL] {
         let panel = NSOpenPanel()
-        panel.title = String(localized: "Chọn ứng dụng để bỏ qua")
-        panel.prompt = String(localized: "Bỏ qua")
+        panel.title = title
+        panel.prompt = prompt
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls { viewModel.ignoreApp(at: url) }
+        return panel.runModal() == .OK ? panel.urls : []
     }
 
     private func setOpenAtLogin(_ enabled: Bool) {

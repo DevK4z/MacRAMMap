@@ -51,6 +51,13 @@ pub struct MrmHistoryBinList {
 }
 
 pub fn compute_history_summary(samples: &[MrmHistorySample]) -> MrmHistorySummary {
+    summarize(samples.iter().copied())
+}
+
+/// Same, reading the samples one by one (the 7-day store decodes them on the
+/// fly instead of building an array of 10 080).
+pub fn summarize(samples: impl Iterator<Item = MrmHistorySample>) -> MrmHistorySummary {
+    let mut samples = samples.peekable();
     let mut coverage = 0.0_f64;
     let mut peak_used = 0_u64;
     let mut peak_swap = 0_u64;
@@ -62,14 +69,10 @@ pub fn compute_history_summary(samples: &[MrmHistorySample]) -> MrmHistorySummar
     let mut peak_cpu = 0.0_f64;
     let mut has_cpu = false;
 
-    let n = samples.len();
-    for i in 0..n {
-        let s = &samples[i];
-        let next = if i + 1 < n {
-            samples[i + 1].time_ref_secs - s.time_ref_secs
-        } else {
-            60.0
-        };
+    while let Some(s) = samples.next() {
+        let next = samples
+            .peek()
+            .map_or(60.0, |n| n.time_ref_secs - s.time_ref_secs);
         let weight = next.clamp(0.0, 120.0);
         coverage += weight;
         used_sum += (s.used_bytes as f64) * weight;
@@ -133,11 +136,15 @@ pub fn compute_history_summary(samples: &[MrmHistorySample]) -> MrmHistorySummar
 
 /// Single-pass streaming aggregation into fixed time slots without intermediate vectors.
 pub fn compute_history_bins(samples: &[MrmHistorySample], slot: f64) -> Vec<MrmHistoryBin> {
-    if samples.is_empty() || !(slot > 0.0) {
+    bin(samples.iter().copied(), slot)
+}
+
+pub fn bin(samples: impl Iterator<Item = MrmHistorySample>, slot: f64) -> Vec<MrmHistoryBin> {
+    if !(slot > 0.0) {
         return Vec::new();
     }
 
-    let mut out = Vec::with_capacity((samples.len() / 4).clamp(16, 256));
+    let mut out = Vec::with_capacity(176);
     let mut current_key: Option<i64> = None;
     let mut prev_emitted_key: Option<i64> = None;
     let mut segment: i32 = 0;

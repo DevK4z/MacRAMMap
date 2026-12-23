@@ -211,6 +211,7 @@ enum ProcessMemoryCollector {
                 cpuTimeNanos:      totalCPUTime,
                 cpuPercent:        totalCPUPercent,
                 executablePath:    leader.executablePath,
+                parentPID:         leader.parentPID,
                 memberPIDs:        memberPIDs
             ))
         }
@@ -297,7 +298,8 @@ enum ProcessMemoryCollector {
                 appName:           decodeOptional(r.app_name_off, r.app_name_len),
                 cpuTimeNanos:      r.cpu_time_nanos,
                 cpuPercent:        r.cpu_percent,
-                executablePath:    decodeOptional(r.exe_path_off, r.exe_path_len)
+                executablePath:    decodeOptional(r.exe_path_off, r.exe_path_len),
+                parentPID:         r.ppid
             ))
         }
         return output

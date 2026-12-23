@@ -3,9 +3,9 @@
 use std::sync::OnceLock;
 
 use crate::shim::{
-    mrm_shim_host_cpu_load, mrm_shim_host_vm_info64, mrm_shim_memory_pressure_level,
+    mrm_shim_gpu_memory, mrm_shim_host_cpu_load, mrm_shim_host_vm_info64, mrm_shim_memory_pressure_level,
     mrm_shim_page_size, mrm_shim_swap_usage, mrm_shim_timebase, mrm_shim_total_physical_memory,
-    MrmShimCpuTicks, MrmShimHostVm, MrmShimSwapUsage,
+    MrmShimCpuTicks, MrmShimGpu, MrmShimHostVm, MrmShimSwapUsage,
 };
 
 #[repr(C)]
@@ -178,4 +178,32 @@ pub fn get_cpu_ticks() -> Result<MrmCpuTicks, i32> {
         idle: cpu.idle,
         nice: cpu.nice,
     })
+}
+
+/// Unified memory the GPU driver holds. Part of the RAM the system snapshot
+/// already counts, not on top of it.
+#[repr(C)]
+#[derive(Default, Copy, Clone, Debug)]
+pub struct MrmGpuMemory {
+    /// Bytes the GPU is using now.
+    pub in_use_bytes: u64,
+    /// Bytes allocated for the GPU, used or not.
+    pub allocated_bytes: u64,
+    /// Percent, or -1 when the driver does not report it.
+    pub utilization: i32,
+    /// 0 when no GPU reports its memory; the other fields are then 0 / -1.
+    pub available: i32,
+}
+
+/// Separate from the system snapshot: reading the IORegistry costs several
+/// times more, and only the views need it.
+pub fn gpu_memory() -> MrmGpuMemory {
+    let mut raw = MrmShimGpu::default();
+    unsafe { mrm_shim_gpu_memory(&mut raw) };
+    MrmGpuMemory {
+        in_use_bytes: raw.in_use,
+        allocated_bytes: raw.allocated,
+        utilization: raw.utilization,
+        available: raw.found,
+    }
 }

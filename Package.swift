@@ -44,6 +44,8 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [
                 .unsafeFlags(["-L\(rustLibDir)", "-lmacrammap_core"]),
+                .linkedFramework("IOKit"),
+                .linkedFramework("CoreFoundation"),
             ]
         ),
         .testTarget(

@@ -33,6 +33,7 @@ struct MemoryPressureTab: View {
             VStack(alignment: .leading, spacing: 16) {
                 statusBanner
                 ratesGrid
+                GPUMemoryCard(viewModel: viewModel)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 16, alignment: .top)], spacing: 16) {
                     pagingChart
                     compressionChart
@@ -120,7 +121,7 @@ struct MemoryPressureTab: View {
                      help: String(localized: "Số trang được giải nén khi ứng dụng cần dùng lại."))
             rateCard(String(localized: "Swap vào"), rate: r.swapinsPerSecond, total: s?.swapins, color: MemoryColors.swapins,
                      help: String(localized: "Swap-in: dữ liệu được đọc lại từ tệp swap trên ổ đĩa."))
-            rateCard("Swap ra", rate: r.swapoutsPerSecond, total: s?.swapouts, color: MemoryColors.swapouts,
+            rateCard(String(localized: "Swap ra"), rate: r.swapoutsPerSecond, total: s?.swapouts, color: MemoryColors.swapouts,
                      help: String(localized: "Swap-out: dữ liệu bị ghi ra tệp swap. Đây là dấu hiệu rõ nhất của việc thiếu RAM."))
             rateCard(String(localized: "Cấp phát trang mới"), rate: r.zeroFillsPerSecond, total: s?.zeroFills, color: MemoryColors.zeroFills,
                      help: String(localized: "Zero-fill: trang bộ nhớ mới, trống được cấp cho ứng dụng."))
@@ -157,23 +158,25 @@ struct MemoryPressureTab: View {
 
     private var pagingChart: some View {
         let sRead = String(localized: "Đọc trang")
+        let sWrite = String(localized: "Ghi trang")
         let sSwapIn = String(localized: "Swap vào")
+        let sSwapOut = String(localized: "Swap ra")
         var points: [RatePoint] = []
         points.reserveCapacity(viewModel.activityHistory.count * 4)
         for sample in viewModel.activityHistory {
             points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 0, series: sRead, value: sample.pageinsPerSecond))
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 1, series: "Ghi trang", value: sample.pageoutsPerSecond))
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 1, series: sWrite, value: sample.pageoutsPerSecond))
             points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 2, series: sSwapIn, value: sample.swapinsPerSecond))
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 3, series: "Swap ra", value: sample.swapoutsPerSecond))
+            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 3, series: sSwapOut, value: sample.swapoutsPerSecond))
         }
         return chartCard(
             title: String(localized: "Phân trang & swap"),
             points: points,
             colors: [
                 sRead: MemoryColors.pageins,
-                "Ghi trang": MemoryColors.pageouts,
+                sWrite: MemoryColors.pageouts,
                 sSwapIn: MemoryColors.swapins,
-                "Swap ra": MemoryColors.swapouts,
+                sSwapOut: MemoryColors.swapouts,
             ]
         )
     }

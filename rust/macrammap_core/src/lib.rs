@@ -2,17 +2,23 @@
 //! Exports a clean C ABI declared in `MacRAMMap/MachHelpers/include/MacRAMMapRust.h`.
 
 pub mod csv;
+pub mod details;
 pub mod history;
+pub mod history_store;
 pub mod insights;
 pub mod process;
 mod shim;
 pub mod system;
+pub mod vmmap;
 
 use crate::csv::{MrmByteBuffer, MrmCsvProcessInput};
+use crate::details::MrmProcessDetails;
 use crate::history::{MrmHistoryBinList, MrmHistorySample, MrmHistorySummary};
+use crate::history_store::{MrmHistoryRecord, MrmHistoryStore};
 use crate::insights::{MrmFootprintPointList, MrmInsightsStore, MrmLeakList};
 use crate::process::{MrmCpuTracker, MrmProcessBatch};
-use crate::system::{MrmCpuTicks, MrmSystemSnapshot};
+use crate::system::{MrmCpuTicks, MrmGpuMemory, MrmSystemSnapshot};
+use crate::vmmap::MrmVmMap;
 
 // ─── System Telemetry FFI ────────────────────────────────────────────────────
 
@@ -47,6 +53,11 @@ pub unsafe extern "C" fn mrm_rs_get_cpu_ticks(out: *mut MrmCpuTicks) -> i32 {
 #[no_mangle]
 pub extern "C" fn mrm_rs_mach_ticks_to_nanos(ticks: u64) -> u64 {
     system::mach_ticks_to_nanos(ticks)
+}
+
+#[no_mangle]
+pub extern "C" fn mrm_rs_gpu_memory() -> MrmGpuMemory {
+    system::gpu_memory()
 }
 
 // ─── Process Telemetry FFI ───────────────────────────────────────────────────
@@ -118,6 +129,37 @@ pub unsafe extern "C" fn mrm_rs_lookup_username(
     to_copy
 }
 
+// ─── On-demand Process Details & VM Map FFI ──────────────────────────────────
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_process_details(
+    pid: i32,
+    members: *const i32,
+    member_count: usize,
+) -> MrmProcessDetails {
+    let members = if members.is_null() || member_count == 0 {
+        std::slice::from_ref(&pid)
+    } else {
+        std::slice::from_raw_parts(members, member_count)
+    };
+    details::collect_details(pid, members)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_free_process_details(d: MrmProcessDetails) {
+    details::free_details(d);
+}
+
+#[no_mangle]
+pub extern "C" fn mrm_rs_vm_map(pid: i32, max_regions: usize) -> MrmVmMap {
+    vmmap::collect_map(pid, max_regions)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_free_vm_map(map: MrmVmMap) {
+    vmmap::free_map(map);
+}
+
 // ─── History Analytics FFI ───────────────────────────────────────────────────
 
 #[no_mangle]
@@ -154,6 +196,133 @@ pub unsafe extern "C" fn mrm_rs_history_bins(
 #[no_mangle]
 pub unsafe extern "C" fn mrm_rs_free_history_bins(list: MrmHistoryBinList) {
     history::free_history_bins(list);
+}
+
+// ─── 7-Day History Store FFI ─────────────────────────────────────────────────
+
+#[no_mangle]
+pub extern "C" fn mrm_rs_history_store_new() -> *mut MrmHistoryStore {
+    Box::into_raw(Box::new(MrmHistoryStore::new()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_free(store: *mut MrmHistoryStore) {
+    if !store.is_null() {
+        drop(Box::from_raw(store));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_count(store: *const MrmHistoryStore) -> usize {
+    store.as_ref().map_or(0, MrmHistoryStore::len)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_get(
+    store: *const MrmHistoryStore,
+    index: usize,
+    out: *mut MrmHistoryRecord,
+) -> bool {
+    match store.as_ref().and_then(|s| s.get(index)) {
+        Some(record) if !out.is_null() => {
+            *out = record;
+            true
+        }
+        _ => false,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_push(
+    store: *mut MrmHistoryStore,
+    record: *const MrmHistoryRecord,
+) {
+    if let (Some(store), Some(record)) = (store.as_mut(), record.as_ref()) {
+        store.push(record);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_expire(store: *mut MrmHistoryStore, now: f64) {
+    if let Some(store) = store.as_mut() {
+        store.expire(now);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_clear(store: *mut MrmHistoryStore) {
+    if let Some(store) = store.as_mut() {
+        store.clear();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_shrink(store: *mut MrmHistoryStore) {
+    if let Some(store) = store.as_mut() {
+        store.shrink();
+    }
+}
+
+/// Replaces the contents with a decoded file. 0 = done; 1 = corrupt, 2 =
+/// written by a newer version (the store is then left as it was).
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_decode(
+    store: *mut MrmHistoryStore,
+    bytes: *const u8,
+    len: usize,
+) -> i32 {
+    let (Some(store), false) = (store.as_mut(), bytes.is_null()) else {
+        return history_store::DECODE_CORRUPT;
+    };
+    match MrmHistoryStore::decode(std::slice::from_raw_parts(bytes, len)) {
+        Ok(decoded) => {
+            *store = decoded;
+            history_store::DECODED
+        }
+        Err(history_store::DecodeError::NewerVersion(_)) => history_store::DECODE_NEWER_VERSION,
+        Err(history_store::DecodeError::Corrupt) => history_store::DECODE_CORRUPT,
+    }
+}
+
+/// The file's bytes. Free with `mrm_rs_free_bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_encode(store: *const MrmHistoryStore) -> MrmByteBuffer {
+    csv::into_ffi_bytes(store.as_ref().map(MrmHistoryStore::encode).unwrap_or_default())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_summary(
+    store: *const MrmHistoryStore,
+    since: f64,
+    out: *mut MrmHistorySummary,
+) {
+    if let (Some(store), Some(out)) = (store.as_ref(), out.as_mut()) {
+        *out = store.summary(since);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_bins(
+    store: *const MrmHistoryStore,
+    since: f64,
+    slot_secs: f64,
+) -> MrmHistoryBinList {
+    history::into_ffi_bins(store.as_ref().map_or_else(Vec::new, |s| s.bins(since, slot_secs)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_history_store_swap_since(
+    store: *const MrmHistoryStore,
+    since: f64,
+    out: *mut u64,
+) -> bool {
+    match store.as_ref().and_then(|s| s.swap_since(since)) {
+        Some(bytes) if !out.is_null() => {
+            *out = bytes;
+            true
+        }
+        _ => false,
+    }
 }
 
 // ─── Compact Insights Time-Series Store FFI ──────────────────────────────────
@@ -471,6 +640,17 @@ mod tests {
     }
 
     #[test]
+    fn gpu_memory_is_consistent_or_absent() {
+        let gpu = system::gpu_memory();
+        if gpu.available == 0 {
+            assert_eq!((gpu.in_use_bytes, gpu.allocated_bytes), (0, 0));
+        } else {
+            assert!(gpu.in_use_bytes <= system::cached_total_memory());
+        }
+        assert!((-1..=100).contains(&gpu.utilization));
+    }
+
+    #[test]
     fn mach_ticks_overflow_and_zero() {
         assert_eq!(system::mach_ticks_to_nanos(0), 0);
         let (numer, denom) = system::cached_timebase();
@@ -524,6 +704,7 @@ mod tests {
             let rec = &*single.records;
             assert_eq!(rec.pid, own);
             assert_eq!(rec.is_restricted, 0);
+            assert_eq!(rec.ppid, std::os::unix::process::parent_id() as i32);
             process::free_process_batch(single);
         }
     }

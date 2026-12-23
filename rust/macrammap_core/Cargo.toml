@@ -1,12 +1,17 @@
 [package]
 name = "macrammap_core"
-version = "0.1.0"
+version = "1.3.0"
 edition = "2021"
 description = "Native Rust telemetry, caching, analytics, and export core for MacRAMMap"
 
 [lib]
 name = "macrammap_core"
 crate-type = ["staticlib", "rlib"]
+
+# The command-line companion, installed as `macrammap` (see rust/build.sh --cli).
+[[bin]]
+name = "macrammap-cli"
+path = "src/bin/macrammap-cli.rs"
 
 [profile.release]
 opt-level = 3

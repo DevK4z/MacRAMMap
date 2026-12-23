@@ -39,10 +39,25 @@ jobs:
           swift test
 
       - name: Build universal app (arm64 + x86_64)
-        run: ./build.sh --universal
+        run: |
+          set -o pipefail
+          ./build.sh --universal 2>&1 | tee build.log
+          if grep -E "warning:" build.log; then
+            echo "::error::The build must have no warnings"
+            exit 1
+          fi
+
+      - name: Command-line tool
+        run: |
+          cli=build/MacRAMMap.app/Contents/Helpers/macrammap
+          "$cli" --version
+          "$cli" status --json | python3 -m json.tool
+          "$cli" top --limit 5 --group
 
       - name: Package
-        run: ditto -c -k --keepParent build/MacRAMMap.app MacRAMMap-universal.zip
+        run: |
+          ./tools/package.sh
+          cp build/release/MacRAMMap-*-universal.zip MacRAMMap-universal.zip
 
       - uses: actions/upload-artifact@v4
         with:

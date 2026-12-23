@@ -4,7 +4,8 @@
 //
 //  Right-hand panel for the selected app or process: what it uses, how big
 //  that is relative to total RAM, how that changed over the last hour, the
-//  processes inside an app (each with its own Thoát), and the actions
+//  processes inside an app (each with its own Thoát), its command line,
+//  process tree and ports (ProcessDeepDiveCards), and the actions
 //  (Thoát / Buộc thoát / Khởi động lại / Hiện trong Finder).
 //
 
@@ -32,6 +33,12 @@ struct ProcessInspectorView: View {
     var childBlockReason: (ProcessMemoryInfo) -> String? = { _ in nil }
     /// nil hides the per-process Thoát buttons.
     var onTerminateChild: ((ProcessMemoryInfo) -> Void)? = nil
+    /// Every process, for the process tree.
+    var allProcesses: [ProcessMemoryInfo] = []
+    /// The app's own RAM limit in GB (nil = the general one applies).
+    var limitGB: Double? = nil
+    /// nil when the row has no stable identity to remember a limit for.
+    var onSetLimit: ((Double?) -> Void)? = nil
 
     @State private var pendingForceQuit: Bool?
     @State private var confirmRestart = false
@@ -60,6 +67,7 @@ struct ProcessInspectorView: View {
                 // that one bar would misrepresent what the memory is made of.
                 if !process.isRestricted && !slices.isEmpty { compositionCard }
                 detailsCard
+                ProcessDeepDiveCards(process: process, allProcesses: allProcesses)
                 if onTerminate != nil { actions }
             }
             .padding(16)
@@ -178,7 +186,7 @@ struct ProcessInspectorView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let first = history.first, let last = history.last, history.count >= 3 {
-                    Text(verbatim: "\(MemoryInsightsEngine.formatDuration(last.time.timeIntervalSince(first.time))) qua")
+                    Text(verbatim: String(localized: "\(MemoryInsightsEngine.formatDuration(last.time.timeIntervalSince(first.time))) qua"))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }
@@ -501,6 +509,10 @@ struct ProcessInspectorView: View {
                 Label(reason, systemImage: "lock.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            if let onSetLimit {
+                AppLimitMenu(limitGB: limitGB, onChange: onSetLimit)
             }
 
             if let url = revealURL {

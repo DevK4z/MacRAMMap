@@ -4,7 +4,9 @@ use macrammap_core::history::{compute_history_bins, compute_history_summary, Mrm
 use macrammap_core::process::{
     clear_process_cache, collect_all_processes_with_threads, free_process_batch, MrmCpuTracker,
 };
-use macrammap_core::system::capture_system_snapshot;
+use macrammap_core::history_store::{MrmHistoryRecord, MrmHistoryStore};
+use macrammap_core::system::{capture_system_snapshot, gpu_memory};
+use macrammap_core::{details::collect_details, details::free_details, vmmap};
 
 fn main() {
     // 1. System snapshot
@@ -79,4 +81,48 @@ fn main() {
         "history(1440 samples summary+bins): {:.2} µs/call",
         h_dt.as_secs_f64() * 1e6 / h_iters as f64
     );
+
+    // 4. Seven days in the packed store (10,080 samples)
+    let mut store = MrmHistoryStore::new();
+    for i in 0..10_080u64 {
+        store.push(&MrmHistoryRecord {
+            time_ref_secs: 600_000_000.0 + (i as f64) * 60.0,
+            used_bytes: 8 * gib + (i % 30) * 64 * 1024 * 1024,
+            app_bytes: 5 * gib,
+            wired_bytes: 2 * gib,
+            compressed_bytes: gib,
+            cached_bytes: 3 * gib,
+            swap_bytes: (i % 10) * 128 * 1024 * 1024,
+            pressure: 1,
+            cpu_load: (i % 80) as f64 / 100.0,
+        });
+    }
+    let time = |label: &str, iters: u32, f: &mut dyn FnMut()| {
+        let s = Instant::now();
+        for _ in 0..iters {
+            f();
+        }
+        println!(
+            "{label}: {:.2} µs/call",
+            s.elapsed().as_secs_f64() * 1e6 / iters as f64
+        );
+    };
+    time("history_store(7 days summary+bins)", 500, &mut || {
+        std::hint::black_box((store.summary(0.0), store.bins(0.0, 3600.0)));
+    });
+    time("history_store(7 days encode)", 500, &mut || {
+        std::hint::black_box(store.encode());
+    });
+
+    // 5. On-demand reads (never part of the background walk)
+    let pid = std::process::id() as i32;
+    time("gpu_memory", 200, &mut || {
+        std::hint::black_box(gpu_memory());
+    });
+    time("process_details(self)", 100, &mut || unsafe {
+        free_details(collect_details(pid, &[pid]))
+    });
+    time("vm_map(self)", 50, &mut || unsafe {
+        vmmap::free_map(vmmap::collect_map(pid, 40))
+    });
 }

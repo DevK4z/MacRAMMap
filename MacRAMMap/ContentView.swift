@@ -90,6 +90,7 @@ struct ContentView: View {
             // page for a size, which also saves re-measuring it every update.
             FillAvailableSpace {
                 VStack(spacing: 0) {
+                    UpdateBanner(updates: viewModel.updates)
                     if let result = viewModel.lastCleanResult {
                         cleanResultBanner(result)
                         Divider()
@@ -123,6 +124,12 @@ struct ContentView: View {
             }
         } message: { _ in
             Text(verbatim: MemoryCleanAction.notNeededWarning)
+        }
+        .sheet(item: $viewModel.backgroundAppsToQuit) { request in
+            BackgroundQuitSheet(request: request, viewModel: viewModel)
+        }
+        .sheet(isPresented: Bindable(viewModel.updates).isSheetShown) {
+            UpdateSheet(updates: viewModel.updates)
         }
         .sheet(item: $viewModel.snapshotComparison) { comparison in
             SnapshotDiffView(
@@ -188,6 +195,13 @@ struct ContentView: View {
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.isCleaning)
             .help("Dọn bộ nhớ đệm. Bấm mũi tên để xem các tuỳ chọn khác.")
+
+            Button {
+                viewModel.requestQuitBackgroundApps()
+            } label: {
+                Label("Thoát ứng dụng nền", systemImage: "xmark.app")
+            }
+            .help("Thoát cùng lúc các ứng dụng đang mở mà bạn không dùng, sau khi xem danh sách")
 
             Menu {
                 Button {

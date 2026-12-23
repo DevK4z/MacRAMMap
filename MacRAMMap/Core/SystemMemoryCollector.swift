@@ -28,6 +28,17 @@ enum SystemMemoryCollector {
 
     // MARK: - Public API
 
+    /// Memory the GPU driver has allocated, or nil when it does not say.
+    static func gpuMemory() -> GPUMemoryStatus? {
+        let raw = mrm_rs_gpu_memory()
+        guard raw.available != 0 else { return nil }
+        return GPUMemoryStatus(
+            inUseBytes: raw.in_use_bytes,
+            allocatedBytes: raw.allocated_bytes,
+            utilizationPercent: raw.utilization >= 0 ? Int(raw.utilization) : nil
+        )
+    }
+
     /// Capture a complete system memory snapshot.
     ///
     /// Delegates to the native Rust core (`mrm_rs_capture_system_snapshot`),

@@ -55,31 +55,10 @@ struct VMActivitySample: Identifiable, Sendable {
     let pressureLevel: MemoryPressureLevel
 }
 
-/// The menu bar icon's content: the text after the icon ("72%", "11,5 GB",
-/// "72% · CPU 15%", or nil for the icon alone) and whether to show the
-/// warning symbol.
-struct MenuBarStatus: Equatable, Sendable {
-    let text: String?
-    let isUnderPressure: Bool
-}
-
-/// What the menu bar shows next to its icon (Cài đặt → Thanh menu).
-enum MenuBarStyle: String, CaseIterable, Identifiable, Sendable {
-    case percent, used, available, percentAndCPU, iconOnly
-
-    static let defaultsKey = "menuBarStyle"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .percent:       String(localized: "Phần trăm RAM (72%)")
-        case .used:          String(localized: "RAM đã dùng (11,5 GB)")
-        case .available:     String(localized: "RAM còn trống (4,5 GB)")
-        case .percentAndCPU: String(localized: "RAM và CPU (72% · CPU 15%)")
-        case .iconOnly:      String(localized: "Chỉ biểu tượng")
-        }
-    }
+/// The apps "Thoát ứng dụng nền" offers to quit, as the sheet's item.
+struct BackgroundQuitRequest: Identifiable {
+    let id = UUID()
+    let apps: [ProcessMemoryInfo]
 }
 
 struct PressureEvent: Identifiable, Sendable {
@@ -123,6 +102,10 @@ actor TelemetryCollectorActor {
 
     func collectSystemOnly() throws -> SystemMemorySnapshot {
         try SystemMemoryCollector.captureSnapshot()
+    }
+
+    func collectGPUMemory() -> GPUMemoryStatus? {
+        SystemMemoryCollector.gpuMemory()
     }
 
     func collectDiskStatus() -> DiskStatus? {
@@ -209,12 +192,20 @@ final class MemoryMonitorViewModel {
     private(set) var hasSnapshot = false
     /// What the menu bar icon shows. Assigned only when it changes, so the
     /// status item is not redrawn every 5 s for the same number.
-    private(set) var menuBarStatus = MenuBarStatus(text: nil, isUnderPressure: false)
+    private(set) var menuBarStatus = MenuBarStatus.empty
     /// What the menu bar shows next to its icon. Saved in UserDefaults.
     var menuBarStyle = MenuBarStyle(rawValue: UserDefaults.standard.string(forKey: MenuBarStyle.defaultsKey) ?? "") ?? .percent {
         didSet {
             guard menuBarStyle != oldValue else { return }
             UserDefaults.standard.set(menuBarStyle.rawValue, forKey: MenuBarStyle.defaultsKey)
+            updateMenuBarStatus()
+        }
+    }
+    /// Adds the swap in use to the menu bar text. Saved in UserDefaults.
+    var menuBarShowsSwap = UserDefaults.standard.bool(forKey: MenuBarStyle.showsSwapKey) {
+        didSet {
+            guard menuBarShowsSwap != oldValue else { return }
+            UserDefaults.standard.set(menuBarShowsSwap, forKey: MenuBarStyle.showsSwapKey)
             updateMenuBarStatus()
         }
     }
@@ -262,8 +253,9 @@ final class MemoryMonitorViewModel {
         processes.removeAll(keepingCapacity: false)
         groupedProcesses.removeAll(keepingCapacity: false)
         topCPUApps.removeAll(keepingCapacity: false)
-        historySamples.removeAll(keepingCapacity: false)
-        publishedHistoryVersion = -1
+        gpuMemory = nil
+        backgroundAppsToQuit = nil
+        history.shrink()
         publishedMainInsightsVersion = -1
         activityHistory.removeAll(keepingCapacity: false)
         rates = .zero
@@ -334,9 +326,12 @@ final class MemoryMonitorViewModel {
     var cpuHogs: [CPUHog] = []
     /// Apps using the most CPU at the last process walk, busiest first.
     private(set) var topCPUApps: [ProcessMemoryInfo] = []
-    /// The 24-hour history, copied from the store while a window is visible
-    /// (at most once a minute: one sample a minute).
-    private(set) var historySamples: [HistorySample] = []
+    /// Changes when the 7-day history does (once a minute) while the main
+    /// window is visible. The samples stay in the store; the history card
+    /// asks for the summary and bins of the range it shows.
+    private(set) var historyVersion = -1
+    /// Memory in use by the GPU, read while the main window is visible.
+    private(set) var gpuMemory: GPUMemoryStatus?
     /// Number on the sidebar's "Hiệu năng" item: checks that found a problem.
     private(set) var performanceIssueCount = 0
     /// Set by PerformanceTab while it is on screen: per-app CPU is then
@@ -349,8 +344,37 @@ final class MemoryMonitorViewModel {
             }
         }
     }
-    @ObservationIgnored private var publishedHistoryVersion = -1
-    private let history = MemoryHistoryStore()
+    @ObservationIgnored private let history = MemoryHistoryStore()
+
+    // ── Updates & Shortcut ─────────────────────────────────────────────────
+    let updates = UpdateController()
+    @ObservationIgnored private let hotkey = GlobalHotkey()
+    @ObservationIgnored private let floatingPanel = FloatingMenuPanel()
+    /// Cài đặt → Phím tắt. Off by default. Saved in UserDefaults.
+    var isHotkeyEnabled = UserDefaults.standard.bool(forKey: MemoryMonitorViewModel.hotkeyEnabledKey) {
+        didSet {
+            guard isHotkeyEnabled != oldValue else { return }
+            UserDefaults.standard.set(isHotkeyEnabled, forKey: Self.hotkeyEnabledKey)
+            applyHotkey()
+        }
+    }
+    var hotkeyShortcut = HotkeyShortcut.load() {
+        didSet {
+            guard hotkeyShortcut != oldValue else { return }
+            hotkeyShortcut.save()
+            applyHotkey()
+        }
+    }
+    var hotkeyAction = HotkeyAction(rawValue: UserDefaults.standard.string(forKey: HotkeyAction.defaultsKey) ?? "") ?? .panel {
+        didSet { UserDefaults.standard.set(hotkeyAction.rawValue, forKey: HotkeyAction.defaultsKey) }
+    }
+    /// macOS refused the shortcut: another app has it.
+    private(set) var isHotkeyTaken = false
+    static let hotkeyEnabledKey = "globalHotkeyEnabled"
+
+    // ── Quit Background Apps ───────────────────────────────────────────────
+    /// The list being confirmed in the main window (nil = no sheet).
+    var backgroundAppsToQuit: BackgroundQuitRequest?
 
     // ── Hardware Metadata (cached once) ────────────────────────────────────
     let machineModel: String
@@ -414,12 +438,15 @@ final class MemoryMonitorViewModel {
         alertNotifier.onResponse = { [weak self] response in self?.handleNotificationResponse(response) }
         ignoredKeySet = Set(ignoredApps.map(\.key))
         insights.ignoredKeys = ignoredKeySet
+        hotkey.onPress = { [unowned self] in self.hotkeyPressed() }
+        applyHotkey()
         startBackgroundMonitor()
         // A saved auto-refresh setting: didSet does not run for the initial value.
         if pollingInterval != .manual { reschedulePolling() }
     }
 
     func tearDown() {
+        hotkey.unregister()
         backgroundMonitorTask?.cancel()
         backgroundMonitorTask = nil
         pollingTask?.cancel()
@@ -787,6 +814,122 @@ final class MemoryMonitorViewModel {
         publishLatestToUI()
     }
 
+    // MARK: - Per-App RAM Limits
+
+    /// Limits set for single apps, by name. They replace the general one
+    /// (Cài đặt → Thông báo). Saved in UserDefaults.
+    private(set) var appLimits: [AppMemoryLimit] = AppLimits.load()
+
+    /// The app's own limit in GB, or nil when the general one applies.
+    func appLimit(for row: ProcessMemoryInfo) -> Double? {
+        guard !appLimits.isEmpty, let key = ignoreKey(for: row) else { return nil }
+        return appLimits.first { $0.key == key }?.gb
+    }
+
+    /// Sets or removes (nil) the limit of the app a row belongs to.
+    func setAppLimit(_ gb: Double?, for row: ProcessMemoryInfo) {
+        let app = appRow(containing: row.pid) ?? row
+        guard let key = IgnoreListStore.key(for: app) else { return }
+        let name = IgnoreListStore.name(for: app)
+        setAppLimit(gb, key: key, name: name)
+        statusMessage = gb.map { String(localized: "Sẽ báo khi \(name) dùng quá \(AppLimits.title(gb: $0)) RAM.") }
+            ?? String(localized: "Đã bỏ ngưỡng RAM riêng của \(name).")
+    }
+
+    func setAppLimit(_ gb: Double?, key: String, name: String) {
+        appLimits.removeAll { $0.key == key }
+        if let gb {
+            appLimits.append(AppMemoryLimit(key: key, name: name, gb: gb))
+            appLimits.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+        AppLimits.save(appLimits)
+    }
+
+    /// Adds an .app picked in Cài đặt, at 2 GB to start with.
+    func addAppLimit(forAppAt url: URL) {
+        let key = url.standardizedFileURL.path
+        guard !appLimits.contains(where: { $0.key == key }) else { return }
+        setAppLimit(2, key: key, name: (url.lastPathComponent as NSString).deletingPathExtension)
+    }
+
+    // MARK: - Quit Background Apps
+
+    /// Open apps other than the one in use and the ignored ones, biggest first.
+    func backgroundApps() -> [ProcessMemoryInfo] {
+        let dockApps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated }
+        return BackgroundApps.candidates(
+            in: insights.latestGroups,
+            dockAppPIDs: Set(dockApps.map(\.processIdentifier)),
+            inUsePID: insights.inUsePID,
+            ignoredKeys: ignoredKeySet,
+            blockReason: { self.terminationBlockReason(for: $0) }
+        )
+    }
+
+    /// Reads the processes now (the list may be 30 s old), then opens the
+    /// confirmation in the main window.
+    func requestQuitBackgroundApps() {
+        Task { @MainActor in
+            await refreshProcessesAndWait()
+            backgroundAppsToQuit = BackgroundQuitRequest(apps: backgroundApps())
+        }
+    }
+
+    /// Reads the processes now, for the menu bar panel's list.
+    func freshBackgroundApps() async -> [ProcessMemoryInfo] {
+        await refreshProcessesAndWait()
+        return backgroundApps()
+    }
+
+    // MARK: - Quick Search (Menu Bar Panel)
+
+    /// Apps whose name contains `query`, biggest first.
+    func searchApps(_ query: String, limit: Int = 8) -> [ProcessMemoryInfo] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return [] }
+        let matches = insights.latestGroups.filter {
+            $0.displayName.localizedStandardContains(query)
+                || $0.appName?.localizedStandardContains(query) == true
+                || String($0.pid) == query
+        }
+        // What can be quit comes before the system's own processes.
+        let quittable = matches.filter { terminationBlockReason(for: $0) == nil }
+        guard quittable.count < limit else { return Array(quittable.prefix(limit)) }
+        let blocked = matches.filter { terminationBlockReason(for: $0) != nil }
+        return Array((quittable + blocked).prefix(limit))
+    }
+
+    // MARK: - Global Shortcut
+
+    private func applyHotkey() {
+        if isHotkeyEnabled {
+            let registered = hotkey.register(hotkeyShortcut)
+            if isHotkeyTaken == registered { isHotkeyTaken = !registered }
+        } else {
+            hotkey.unregister()
+            if isHotkeyTaken { isHotkeyTaken = false }
+        }
+    }
+
+    /// The recorder in Cài đặt must receive the current shortcut's keys too.
+    func setHotkeyPaused(_ paused: Bool) {
+        if paused { hotkey.unregister() } else { applyHotkey() }
+    }
+
+    private func hotkeyPressed() {
+        switch hotkeyAction {
+        case .panel:
+            floatingPanel.toggle(viewModel: self)
+        case .window:
+            showMainWindow()
+        case .clean:
+            // The confirmation is an alert of the main window.
+            if cleanNeedsConfirmation && !isCleaning { showMainWindow() }
+            requestClean(.cleanAll)
+        }
+    }
+
     // MARK: - Snapshots & Export
 
     /// The comparison shown as a sheet in the main window.
@@ -986,6 +1129,23 @@ final class MemoryMonitorViewModel {
             .makeKeyAndOrderFront(nil)
     }
 
+    /// "Kiểm tra cập nhật…" in the app menu: shows the answer either way.
+    func checkForUpdates() {
+        showMainWindow()
+        Task { @MainActor in
+            statusMessage = String(localized: "Đang kiểm tra cập nhật…")
+            await updates.checkNow()
+            switch updates.status {
+            case .upToDate:
+                statusMessage = String(localized: "Bạn đang dùng bản mới nhất (\(updates.currentVersion)).")
+            case .failed(let reason):
+                statusMessage = String(localized: "Không kiểm tra được cập nhật: \(reason)")
+            case .idle, .checking:
+                statusMessage = updates.release.map { String(localized: "Có bản mới: MacRAMMap \($0.version)") } ?? ""
+            }
+        }
+    }
+
     // MARK: - Refresh Control
 
     /// Refresh system counters, plus the per-process list when the Processes
@@ -1039,6 +1199,7 @@ final class MemoryMonitorViewModel {
     ///                  skipped when the UI already collected processes recently.
     ///   • every 2 min — startup disk free space.
     ///   • every minute — give memory the app freed back to macOS.
+    ///   • once a day — look for an update, if turned on in Settings.
     private func startBackgroundMonitor() {
         backgroundMonitorTask?.cancel()
         backgroundMonitorTask = Task { [weak self] in
@@ -1075,16 +1236,20 @@ final class MemoryMonitorViewModel {
                         self.alertNotifier.evaluate(
                             snapshot: snapshot,
                             pressure: snapshot.pressureLevel != .unknown ? snapshot.pressureLevel : self.livePressureLevel,
-                            topApps: Array(self.insights.latestGroups.prefix(8)),
+                            apps: self.insights.latestGroups,
                             leaks: self.insights.leakSuspects,
                             hogs: self.insights.cpuHogs,
                             disk: self.diskStatus,
-                            ignoredKeys: self.insights.ignoredKeys
+                            ignoredKeys: self.insights.ignoredKeys,
+                            appLimits: self.appLimits
                         )
                     }
                 } catch {
                     // Transient sysctl/Mach failure — try again next tick.
                 }
+                await self.refreshGPUMemory()
+                // Every 10 minutes, starting a minute after launch: is a day over?
+                if tick % 120 == 12 { self.updates.checkIfDue() }
                 if tick % 12 == 4 {
                     // 20 s after launch, then every minute: AppKit frees a
                     // 16 MB full-window bitmap now and then, which malloc
@@ -1097,6 +1262,13 @@ final class MemoryMonitorViewModel {
                 try? await Task.sleep(for: .seconds(5), tolerance: .seconds(1))
             }
         }
+    }
+
+    /// GPU memory is only shown in the main window.
+    private func refreshGPUMemory() async {
+        guard isMainWindowVisible else { return }
+        let gpu = await collector.collectGPUMemory()
+        if isMainWindowOpen, gpu != gpuMemory { gpuMemory = gpu }
     }
 
     // MARK: - Own Memory
@@ -1156,9 +1328,8 @@ final class MemoryMonitorViewModel {
             liveSnapshot = latest
             if liveCPULoad != latestCPULoad { liveCPULoad = latestCPULoad }
         }
-        if isMainWindowVisible && history.version != publishedHistoryVersion {
-            publishedHistoryVersion = history.version
-            historySamples = history.samples
+        if isMainWindowVisible && historyVersion != history.version {
+            historyVersion = history.version
         }
         if insightsVersion != publishedMenuInsightsVersion {
             publishedMenuInsightsVersion = insightsVersion
@@ -1202,6 +1373,15 @@ final class MemoryMonitorViewModel {
         ))
     }
 
+    /// The history card's data for one range, ending now. Reading
+    /// `historyVersion` makes the caller follow new samples.
+    func historyView(_ range: HistoryRange) -> (summary: HistorySummary, bins: [HistoryBin], domain: ClosedRange<Date>) {
+        _ = historyVersion
+        let now = Date()
+        let start = now.addingTimeInterval(-range.duration)
+        return (history.summary(since: start), history.bins(since: start, slot: range.slot), start...now)
+    }
+
     func clearHistory() {
         history.clear()
         publishLatestToUI()
@@ -1209,13 +1389,9 @@ final class MemoryMonitorViewModel {
 
     /// Swap added over the last 10 minutes, from the history.
     private func swapGrowth(current: SystemMemorySnapshot?) -> UInt64 {
-        guard let current else { return 0 }
-        let samples = historySamples
-        let cutoff = current.timestamp.addingTimeInterval(-10 * 60)
-        var index = samples.count
-        while index > 0, samples[index - 1].time >= cutoff { index -= 1 }
-        guard index < samples.count else { return 0 }
-        let base = samples[index].swapBytes
+        guard let current,
+              let base = history.swapBytes(since: current.timestamp.addingTimeInterval(-10 * 60))
+        else { return 0 }
         return current.swapUsed > base ? current.swapUsed - base : 0
     }
 
@@ -1234,30 +1410,12 @@ final class MemoryMonitorViewModel {
     }
 
     private func updateMenuBarStatus() {
-        var text: String?
-        if let s = latestSnapshot {
-            let percent = ByteFormatter.formatPercentRounded(part: s.usedBytes, whole: s.totalPhysicalMemory)
-            switch menuBarStyle {
-            case .percent:
-                text = percent
-            case .used:
-                // One decimal: the menu bar has little room ("11,5 GB").
-                text = "\(ByteFormatter.number(Double(s.usedBytes) / 1_073_741_824, decimals: 1)) GB"
-            case .available:
-                // What is left of installed RAM by the same measure as "used".
-                let available = s.totalPhysicalMemory > s.usedBytes ? s.totalPhysicalMemory - s.usedBytes : 0
-                text = "\(ByteFormatter.number(Double(available) / 1_073_741_824, decimals: 1)) GB"
-            case .percentAndCPU:
-                // Whole-machine load, all cores together (0–100%).
-                let cpu = latestCPULoad.map { "\(Int(($0.total * 100).rounded()))%" } ?? "–"
-                text = "\(percent) · CPU \(cpu)"
-            case .iconOnly:
-                text = nil
-            }
-        }
-        let status = MenuBarStatus(
-            text: text,
-            isUnderPressure: livePressureLevel == .warning || livePressureLevel == .critical
+        let status = MenuBarStatus.make(
+            snapshot: latestSnapshot,
+            pressure: livePressureLevel,
+            cpuLoad: latestCPULoad?.total,
+            style: menuBarStyle,
+            showsSwap: menuBarShowsSwap
         )
         if status != menuBarStatus { menuBarStatus = status }
     }
@@ -1267,13 +1425,16 @@ final class MemoryMonitorViewModel {
         guard isAnyUIVisible else {
             if !isMainWindowOpen {
                 // Menu bar panel just closed while main window is also closed:
-                // drop cached popover icons and hand freed pages back to macOS.
+                // drop cached popover icons and the process list the panel
+                // may have read, and hand freed pages back to macOS.
+                if !isRefreshing, !processes.isEmpty { processes = [] }
                 AppIconCache.clear()
                 scheduleMemoryTrim(after: 1.5)
             }
             return
         }
         publishLatestToUI()
+        if isMainWindowVisible { Task { await refreshGPUMemory() } }
         // What was published may be up to 5 s old: read fresh counters now.
         if isMainWindowVisible && pollingInterval != .manual {
             refreshAll()
@@ -1407,7 +1568,9 @@ final class MemoryMonitorViewModel {
             (.actionSimulateCriticalPressure, { $0.requestClean(.simulatePressureCritical) }),
             (.actionSaveSnapshot,             { $0.saveSnapshot() }),
             (.actionOpenSnapshot,             { $0.openSnapshotForComparison() }),
-            (.actionExportCSV,                { $0.exportProcessesCSV() })
+            (.actionExportCSV,                { $0.exportProcessesCSV() }),
+            (.actionQuitBackgroundApps,       { $0.showMainWindow(); $0.requestQuitBackgroundApps() }),
+            (.actionCheckForUpdates,          { $0.checkForUpdates() })
         ]
 
         notificationObservers = pairs.map { name, handler in
@@ -1437,7 +1600,7 @@ final class MemoryMonitorViewModel {
         notificationObservers.append(center.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.history.saveNow() }
+            MainActor.assumeIsolated { _ = self?.history.saveNow() }
         })
     }
 }

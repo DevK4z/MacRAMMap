@@ -9,6 +9,9 @@
 
 import Foundation
 import SwiftUI
+#if SWIFT_PACKAGE
+import MachHelpers   // the app gets these through its bridging header
+#endif
 
 // MARK: - ═══════════════════════════════════════════════════════════════════════
 // MARK:   System Memory Snapshot
@@ -229,6 +232,16 @@ struct CPULoad: Sendable, Equatable {
     }
 }
 
+// MARK: - GPU Memory
+
+/// Memory allocated by the GPU driver. On Apple silicon the GPU has no memory
+/// of its own: this is part of the RAM already counted as used, not extra.
+struct GPUMemoryStatus: Sendable, Equatable {
+    let inUseBytes: UInt64
+    let allocatedBytes: UInt64
+    let utilizationPercent: Int?
+}
+
 // MARK: - Startup Disk
 
 /// Free space on the startup disk. macOS needs room there for swap, caches
@@ -357,6 +370,10 @@ struct ProcessMemoryInfo: Identifiable, Sendable, Codable, Hashable {
     /// Full path of the executable (of the leader, for group rows).
     var executablePath: String? = nil
 
+    /// The process that started this one (1 = launchd). Optional so snapshot
+    /// files saved before 1.3 still open.
+    var parentPID: Int32? = nil
+
     /// For an app-group row: every member PID, leader first. Empty for single rows.
     var memberPIDs: [Int32] = []
 
@@ -458,90 +475,136 @@ enum VMShareMode: UInt8, Sendable, CustomStringConvertible {
 // MARK:   VM_MEMORY_* User Tag Names
 // MARK: - ═══════════════════════════════════════════════════════════════════════
 
-/// Maps XNU `VM_MEMORY_*` tags to human-readable names.
+/// Maps XNU `VM_MEMORY_*` tags (<mach/vm_statistics.h>) to their names.
 /// These tags annotate the purpose of each VM region (malloc zones,
 /// stack, dylibs, IOKit, CoreGraphics, etc.).
 enum VMUserTag {
+    /// Tags the Rust core gives untagged regions: files mapped by the
+    /// process, and the system libraries every process shares.
+    static let mappedFile = Int32(MRM_TAG_MAPPED_FILE)
+    static let sharedCache = Int32(MRM_TAG_SHARED_CACHE)
+
     static func name(for tag: Int32) -> String {
         switch tag {
-        case 0:   return "NONE"
-        case 1:   return "MALLOC"
-        case 2:   return "MALLOC_SMALL"
-        case 3:   return "MALLOC_LARGE"
-        case 4:   return "MALLOC_HUGE"
-        case 5:   return "SBRK"
-        case 6:   return "REALLOC"
-        case 7:   return "MALLOC_TINY"
-        case 8:   return "MALLOC_LARGE_REUSABLE"
-        case 9:   return "MALLOC_LARGE_REUSED"
-        case 10:  return "ANALYSIS_TOOL"
-        case 11:  return "MALLOC_NANO"
-        case 20:  return "MACH_MSG"
-        case 30:  return "IOKIT"
-        case 31:  return "GUARD_MALLOC"
-        case 32:  return "SHARED_PMAP"
-        case 33:  return "DYLIB"
-        case 34:  return "OBJC_DISPATCHERS"
-        case 35:  return "UNSHARED_PMAP"
-        case 40:  return "APPKIT"
-        case 41:  return "FOUNDATION"
-        case 42:  return "COREGRAPHICS"
-        case 43:  return "CORESERVICES"
-        case 44:  return "CARBON / JAVA"
-        case 45:  return "COREDATA"
-        case 46:  return "COREDATA_OBJECTIDS"
-        case 50:  return "ATS"
-        case 51:  return "LAYERKIT"
-        case 52:  return "CGIMAGE"
-        case 53:  return "TCMALLOC"
-        case 54:  return "COREGRAPHICS_DATA"
-        case 55:  return "COREGRAPHICS_SHARED"
-        case 56:  return "COREGRAPHICS_FRAMEBUFFERS"
-        case 57:  return "COREGRAPHICS_BACKINGSTORES"
-        case 58:  return "COREGRAPHICS_XALLOC"
-        case 59:  return "DYLD_PRIVATE"
-        case 60:  return "DYLD"
-        case 61:  return "DYLD_MALLOC"
-        case 62:  return "SQLITE"
-        case 63:  return "JAVASCRIPT_CORE"
-        case 64:  return "JAVASCRIPT_JIT_EXEC"
-        case 65:  return "JAVASCRIPT_JIT_REGISTER"
-        case 66:  return "GLSL"
-        case 67:  return "OPENCL"
-        case 68:  return "COREIMAGE"
-        case 69:  return "WEBCORE_PURGEABLE"
-        case 70:  return "IMAGEIO"
-        case 71:  return "COREPROFILE"
-        case 72:  return "ASSETSD"
-        case 73:  return "OS_ALLOC_ONCE"
-        case 74:  return "LIBDISPATCH"
-        case 75:  return "ACCELERATE"
-        case 76:  return "COREUI"
-        case 77:  return "COREUIFILE"
-        case 78:  return "GENEALOGY"
-        case 79:  return "RAWCAMERA"
-        case 80:  return "CORPSEINFO"
-        case 81:  return "ASL"
-        case 82:  return "SWIFT_RUNTIME"
-        case 83:  return "SWIFT_METADATA"
-        case 84:  return "DHMM"
-        case 85:  return "SCENEKIT"
-        case 86:  return "SKYWALK"
-        case 87:  return "IOSURFACE"
-        case 88:  return "LIBNETWORK"
-        case 89:  return "AUDIO"
-        case 90:  return "VIDEOBITSTREAM"
-        case 91:  return "CM_XPC"
-        case 92:  return "CM_RPC"
-        case 93:  return "CM_MEMORYPOOL"
-        case 94:  return "CM_READCACHE"
-        case 95:  return "CM_CRABS"
-        case 240: return "STACK"
-        case 241: return "STACK_GUARD"
-        case 242: return "SHARED_REGION"
-        case 243: return "DYLD_NO_OVERRIDE"
-        case 255: return "OTHER"
-        default:  return "TAG_\(tag)"
+        case 0: return "UNTAGGED"
+        case 1: return "MALLOC"
+        case 2: return "MALLOC_SMALL"
+        case 3: return "MALLOC_LARGE"
+        case 4: return "MALLOC_HUGE"
+        case 5: return "SBRK"
+        case 6: return "REALLOC"
+        case 7: return "MALLOC_TINY"
+        case 8: return "MALLOC_LARGE_REUSABLE"
+        case 9: return "MALLOC_LARGE_REUSED"
+        case 10: return "ANALYSIS_TOOL"
+        case 11: return "MALLOC_NANO"
+        case 12: return "MALLOC_MEDIUM"
+        case 13: return "MALLOC_PROB_GUARD"
+        case 20: return "MACH_MSG"
+        case 21: return "IOKIT"
+        case 22: return "VM_RECLAIM"
+        case 30: return "STACK"
+        case 31: return "GUARD"
+        case 32: return "SHARED_PMAP"
+        case 33: return "DYLIB"
+        case 34: return "OBJC_DISPATCHERS"
+        case 35: return "UNSHARED_PMAP"
+        case 36: return "LIBCHANNEL"
+        case 40: return "APPKIT"
+        case 41: return "FOUNDATION"
+        case 42: return "COREGRAPHICS"
+        case 43: return "CORESERVICES"
+        case 44: return "JAVA"
+        case 45: return "COREDATA"
+        case 46: return "COREDATA_OBJECTIDS"
+        case 50: return "ATS"
+        case 51: return "LAYERKIT"
+        case 52: return "CGIMAGE"
+        case 53: return "TCMALLOC"
+        case 54: return "COREGRAPHICS_DATA"
+        case 55: return "COREGRAPHICS_SHARED"
+        case 56: return "COREGRAPHICS_FRAMEBUFFERS"
+        case 57: return "COREGRAPHICS_BACKINGSTORES"
+        case 58: return "COREGRAPHICS_XALLOC"
+        case 60: return "DYLD"
+        case 61: return "DYLD_MALLOC"
+        case 62: return "SQLITE"
+        case 63: return "JAVASCRIPT_CORE"
+        case 64: return "JAVASCRIPT_JIT_EXEC"
+        case 65: return "JAVASCRIPT_JIT_REGISTER"
+        case 66: return "GLSL"
+        case 67: return "OPENCL"
+        case 68: return "COREIMAGE"
+        case 69: return "WEBCORE_PURGEABLE"
+        case 70: return "IMAGEIO"
+        case 71: return "COREPROFILE"
+        case 72: return "ASSETSD"
+        case 73: return "OS_ALLOC_ONCE"
+        case 74: return "LIBDISPATCH"
+        case 75: return "ACCELERATE"
+        case 76: return "COREUI"
+        case 77: return "COREUIFILE"
+        case 78: return "GENEALOGY"
+        case 79: return "RAWCAMERA"
+        case 80: return "CORPSEINFO"
+        case 81: return "ASL"
+        case 82: return "SWIFT_RUNTIME"
+        case 83: return "SWIFT_METADATA"
+        case 84: return "DHMM"
+        case 85: return "DFR"
+        case 86: return "SCENEKIT"
+        case 87: return "SKYWALK"
+        case 88: return "IOSURFACE"
+        case 89: return "LIBNETWORK"
+        case 90: return "AUDIO"
+        case 91: return "VIDEOBITSTREAM"
+        case 92: return "CM_XPC"
+        case 93: return "CM_RPC"
+        case 94: return "CM_MEMORYPOOL"
+        case 95: return "CM_READCACHE"
+        case 96: return "CM_CRABS"
+        case 97: return "QUICKLOOK_THUMBNAILS"
+        case 98: return "ACCOUNTS"
+        case 99: return "SANITIZER"
+        case 100: return "IOACCELERATOR"
+        case 101: return "CM_REGWARP"
+        case 102: return "EAR_DECODER"
+        case 103: return "COREUI_CACHED_IMAGE_DATA"
+        case 104: return "COLORSYNC"
+        case 105: return "BTINFO"
+        case 106: return "CM_HLS"
+        case 107: return "COMPOSITOR_SERVICES"
+        case 108: return "DEBUG"
+        case 109: return "NEURAL"
+        case 230...239: return "ROSETTA"
+        case 240...255: return "APP_SPECIFIC_\(tag - 239)"
+        case mappedFile:  return "MAPPED_FILE"
+        case sharedCache: return "SHARED_CACHE"
+        default: return "TAG_\(tag)"
+        }
+    }
+
+    /// What a group of regions holds, in words. nil when the name says it all.
+    static func explanation(for tag: Int32) -> String? {
+        switch tag {
+        case 0:           String(localized: "Vùng ứng dụng tự cấp phát, không ghi mục đích")
+        case 1:           String(localized: "Dữ liệu ứng dụng cấp phát (malloc)")
+        case 21:          String(localized: "Trao đổi với driver")
+        case 30:          String(localized: "Ngăn xếp của các luồng")
+        case 33:          String(localized: "Thư viện của ứng dụng")
+        case 42:          String(localized: "Đồ hoạ 2D")
+        case 51:          String(localized: "Các lớp vẽ của cửa sổ")
+        case 52:          String(localized: "Ảnh đã giải nén")
+        case 60:          String(localized: "Bộ nạp thư viện")
+        case 63:          String(localized: "Mã và dữ liệu JavaScript")
+        case 68, 70:      String(localized: "Xử lý ảnh")
+        case 76:          String(localized: "Biểu tượng và hình của giao diện")
+        case 88:          String(localized: "Khung hình cửa sổ, ảnh và video dùng chung với GPU")
+        case 90:          String(localized: "Âm thanh")
+        case 100:         String(localized: "Bộ nhớ GPU của ứng dụng")
+        case mappedFile:  String(localized: "Tệp ánh xạ vào bộ nhớ, kể cả mã của ứng dụng")
+        case sharedCache: String(localized: "Thư viện hệ thống, mọi ứng dụng dùng chung")
+        default:          nil
         }
     }
 }

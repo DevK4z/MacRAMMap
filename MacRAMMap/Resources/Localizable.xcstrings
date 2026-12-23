@@ -201,6 +201,22 @@
         }
       }
     },
+    "%@ qua": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ qua"
+          }
+        }
+      }
+    },
     "%@ sẽ đóng bình thường và có thể hỏi lưu tệp. Giải phóng khoảng %@.": {
       "localizations": {
         "en": {
@@ -757,6 +773,34 @@
         }
       }
     },
+    "%lld vùng dùng nhiều bộ nhớ nhất": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The region using the most memory"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld regions using the most memory"
+                }
+              }
+            }
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld vùng dùng nhiều bộ nhớ nhất"
+          }
+        }
+      }
+    },
     "%lld vấn đề làm chậm máy": {
       "localizations": {
         "en": {
@@ -781,6 +825,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld vấn đề làm chậm máy"
+          }
+        }
+      }
+    },
+    "(bạn đang dùng %@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(you have %@)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(bạn đang dùng %@)"
           }
         }
       }
@@ -1057,6 +1117,22 @@
         }
       }
     },
+    "7 ngày": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 days"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 ngày"
+          }
+        }
+      }
+    },
     "8 GB": {
       "localizations": {
         "en": {
@@ -1085,6 +1161,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "80%"
+          }
+        }
+      }
+    },
+    "Biểu tượng và hình của giao diện": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interface icons and images"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Biểu tượng và hình của giao diện"
           }
         }
       }
@@ -1217,6 +1309,22 @@
         }
       }
     },
+    "Báo khi dùng quá %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notify above %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Báo khi dùng quá %@"
+          }
+        }
+      }
+    },
     "Báo khi một ứng dụng dùng quá": {
       "localizations": {
         "en": {
@@ -1229,6 +1337,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Báo khi một ứng dụng dùng quá"
+          }
+        }
+      }
+    },
+    "Báo khi “%@” dùng quá": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notify When “%@” Uses More Than"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Báo khi “%@” dùng quá"
           }
         }
       }
@@ -1261,6 +1385,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bình thường"
+          }
+        }
+      }
+    },
+    "Bạn đang dùng %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bạn đang dùng %@"
+          }
+        }
+      }
+    },
+    "Bạn đang dùng bản mới nhất (%@).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have the latest version (%@)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bạn đang dùng bản mới nhất (%@)."
+          }
+        }
+      }
+    },
+    "Bản này không có ghi chú.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version has no release notes."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bản này không có ghi chú."
+          }
+        }
+      }
+    },
+    "Bản đồ vùng nhớ (VM Map)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VM Map"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bản đồ vùng nhớ (VM Map)"
+          }
+        }
+      }
+    },
+    "Bản đồ vùng nhớ (VM Map)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VM Map…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bản đồ vùng nhớ (VM Map)…"
           }
         }
       }
@@ -1309,6 +1513,38 @@
         }
       }
     },
+    "Bấm rồi gõ tổ hợp phím mới, có ít nhất ⌘, ⌥ hoặc ⌃. Esc để huỷ.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click, then type the new shortcut with at least ⌘, ⌥ or ⌃. Esc cancels."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bấm rồi gõ tổ hợp phím mới, có ít nhất ⌘, ⌥ hoặc ⌃. Esc để huỷ."
+          }
+        }
+      }
+    },
+    "Bấm tổ hợp phím…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type shortcut…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bấm tổ hợp phím…"
+          }
+        }
+      }
+    },
     "Bấm để xem chi tiết": {
       "localizations": {
         "en": {
@@ -1321,6 +1557,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bấm để xem chi tiết"
+          }
+        }
+      }
+    },
+    "Bật phím tắt toàn cục": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on the global shortcut"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bật phím tắt toàn cục"
           }
         }
       }
@@ -1389,6 +1641,22 @@
         }
       }
     },
+    "Bỏ ngưỡng riêng: ứng dụng này theo ngưỡng chung": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this limit: the general one applies to this app"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bỏ ngưỡng riêng: ứng dụng này theo ngưỡng chung"
+          }
+        }
+      }
+    },
     "Bỏ qua": {
       "localizations": {
         "en": {
@@ -1417,6 +1685,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bỏ qua %@: không gợi ý thoát hay cảnh báo về ứng dụng này nữa. Bỏ khỏi danh sách trong Cài đặt."
+          }
+        }
+      }
+    },
+    "Bỏ qua bản này": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip This Version"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bỏ qua bản này"
           }
         }
       }
@@ -1517,6 +1801,38 @@
         }
       }
     },
+    "Bộ nhớ GPU (Unified)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPU memory (unified)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bộ nhớ GPU (Unified)"
+          }
+        }
+      }
+    },
+    "Bộ nhớ GPU của ứng dụng": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app's GPU memory"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bộ nhớ GPU của ứng dụng"
+          }
+        }
+      }
+    },
     "Bộ nhớ các ứng dụng đang mở. Chỉ giảm khi thoát ứng dụng.": {
       "localizations": {
         "en": {
@@ -1545,6 +1861,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bộ nhớ cố định, không thể nén hay chuyển ra ổ đĩa."
+          }
+        }
+      }
+    },
+    "Bộ nhớ driver đồ hoạ đã cấp cho cửa sổ, ảnh, video, trò chơi và mô hình AI chạy trên GPU. Đã cấp phát gồm cả phần giữ sẵn để dùng lại.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory the graphics driver has given to windows, images, video, games and AI models running on the GPU. Allocated includes what it keeps ready for reuse."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bộ nhớ driver đồ hoạ đã cấp cho cửa sổ, ảnh, video, trò chơi và mô hình AI chạy trên GPU. Đã cấp phát gồm cả phần giữ sẵn để dùng lại."
           }
         }
       }
@@ -1725,6 +2057,22 @@
         }
       }
     },
+    "Bộ nhớ ảo của tiến trình chia theo mục đích: MALLOC, STACK, IOSURFACE, thư viện…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The process's virtual memory by purpose: MALLOC, STACK, IOSURFACE, libraries…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bộ nhớ ảo của tiến trình chia theo mục đích: MALLOC, STACK, IOSURFACE, thư viện…"
+          }
+        }
+      }
+    },
     "Bộ nhớ ứng dụng": {
       "localizations": {
         "en": {
@@ -1737,6 +2085,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bộ nhớ ứng dụng"
+          }
+        }
+      }
+    },
+    "Bộ nạp thư viện": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Library loader"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bộ nạp thư viện"
           }
         }
       }
@@ -1821,18 +2185,18 @@
         }
       }
     },
-    "CPU là mức dùng của cả máy, mọi nhân gộp lại (0–100%). Biểu tượng đổi thành dấu cảnh báo khi RAM thiếu. Khi ẩn khỏi Dock, mở lại cửa sổ bằng biểu tượng trên thanh menu.": {
+    "CPU là mức dùng của cả máy, mọi nhân gộp lại (0–100%). Biểu tượng đổi thành dấu cảnh báo khi RAM thiếu; chấm và thanh mini đổi từ xanh sang cam rồi đỏ. Khi ẩn khỏi Dock, mở lại cửa sổ bằng biểu tượng trên thanh menu.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "CPU is the whole machine, all cores together (0–100%). The icon turns into a warning sign when RAM runs low. When hidden from the Dock, reopen the window from the menu bar icon."
+            "value": "CPU is the load of the whole Mac, all cores together (0–100%). The icon turns into a warning sign when RAM is short; the dot and the mini bar go from green to orange to red. When hidden from the Dock, open the window again from the menu bar icon."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "CPU là mức dùng của cả máy, mọi nhân gộp lại (0–100%). Biểu tượng đổi thành dấu cảnh báo khi RAM thiếu. Khi ẩn khỏi Dock, mở lại cửa sổ bằng biểu tượng trên thanh menu."
+            "value": "CPU là mức dùng của cả máy, mọi nhân gộp lại (0–100%). Biểu tượng đổi thành dấu cảnh báo khi RAM thiếu; chấm và thanh mini đổi từ xanh sang cam rồi đỏ. Khi ẩn khỏi Dock, mở lại cửa sổ bằng biểu tượng trên thanh menu."
           }
         }
       }
@@ -2109,6 +2473,22 @@
         }
       }
     },
+    "Chấm màu theo áp lực RAM": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Coloured dot for memory pressure"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chấm màu theo áp lực RAM"
+          }
+        }
+      }
+    },
     "Chế độ nguồn điện thấp giảm tốc độ máy để tiết kiệm pin.": {
       "localizations": {
         "en": {
@@ -2221,6 +2601,22 @@
         }
       }
     },
+    "Chỉ còn ứng dụng đang dùng và các ứng dụng trong Danh sách bỏ qua.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the app in use and the apps on the Ignore list are left."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ còn ứng dụng đang dùng và các ứng dụng trong Danh sách bỏ qua."
+          }
+        }
+      }
+    },
     "Chỉ khởi động lại được ứng dụng, không phải tiến trình nền.": {
       "localizations": {
         "en": {
@@ -2233,6 +2629,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chỉ khởi động lại được ứng dụng, không phải tiến trình nền."
+          }
+        }
+      }
+    },
+    "Chỉ nhận kết nối từ chính máy này.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accepts connections from this Mac only."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ nhận kết nối từ chính máy này."
           }
         }
       }
@@ -2301,6 +2713,22 @@
         }
       }
     },
+    "Chọn ứng dụng để đặt ngưỡng RAM": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose apps to set a RAM limit for"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn ứng dụng để đặt ngưỡng RAM"
+          }
+        }
+      }
+    },
     "Coi là ngốn CPU khi dùng liên tục từ": {
       "localizations": {
         "en": {
@@ -2349,6 +2777,38 @@
         }
       }
     },
+    "Các lớp vẽ của cửa sổ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window drawing layers"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các lớp vẽ của cửa sổ"
+          }
+        }
+      }
+    },
+    "Các ứng dụng đang mở, trừ ứng dụng bạn vừa dùng và Danh sách bỏ qua. Bỏ chọn ứng dụng muốn giữ lại.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The open apps, except the one you just used and the Ignore list. Uncheck any you want to keep."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các ứng dụng đang mở, trừ ứng dụng bạn vừa dùng và Danh sách bỏ qua. Bỏ chọn ứng dụng muốn giữ lại."
+          }
+        }
+      }
+    },
     "Cách nhau %@": {
       "localizations": {
         "en": {
@@ -2377,6 +2837,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cách đọc: nếu “Swap ra” và “Ghi trang ra đĩa” tăng liên tục, máy đang thiếu RAM thật sự."
+          }
+        }
+      }
+    },
+    "Cây tiến trình": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Process tree"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cây tiến trình"
           }
         }
       }
@@ -2457,6 +2933,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Có %@ áp lực cao trong %@ được ghi (vùng tô màu trên biểu đồ). Nếu đây là cách dùng thường ngày, máy sẽ nhanh hơn khi mở ít ứng dụng cùng lúc hơn, hoặc với máy nhiều RAM hơn."
+          }
+        }
+      }
+    },
+    "Có bản mới: MacRAMMap %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New version available: MacRAMMap %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Có bản mới: MacRAMMap %@"
           }
         }
       }
@@ -2605,6 +3097,22 @@
         }
       }
     },
+    "Cập nhật": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cập nhật"
+          }
+        }
+      }
+    },
     "Cập nhật lúc %@": {
       "localizations": {
         "en": {
@@ -2649,6 +3157,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cố định (wired)"
+          }
+        }
+      }
+    },
+    "Cổng mạng đang lắng nghe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening ports"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cổng mạng đang lắng nghe"
           }
         }
       }
@@ -2761,6 +3285,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dùng trung bình %lld%% CPU trong %@ qua"
+          }
+        }
+      }
+    },
+    "Dùng được trong mọi ứng dụng. MacRAMMap chỉ nhận đúng tổ hợp này, không đọc các phím khác.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Works in every app. MacRAMMap receives this shortcut only and never sees other keys."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng được trong mọi ứng dụng. MacRAMMap chỉ nhận đúng tổ hợp này, không đọc các phím khác."
           }
         }
       }
@@ -2893,6 +3433,22 @@
         }
       }
     },
+    "Dữ liệu ứng dụng cấp phát (malloc)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data the app allocated (malloc)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dữ liệu ứng dụng cấp phát (malloc)"
+          }
+        }
+      }
+    },
     "Dữ liệu ứng dụng tự cấp phát (trang ẩn danh), trừ phần có thể huỷ. Giống \"Bộ nhớ ứng dụng\" của Activity Monitor.": {
       "localizations": {
         "en": {
@@ -2941,18 +3497,50 @@
         }
       }
     },
-    "Ghi mỗi phút vào thư mục Application Support, chỉ giữ 24 giờ gần nhất.": {
+    "GPU dùng chung RAM với CPU: phần này đã nằm trong RAM đang dùng, không cộng thêm": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recorded every minute in Application Support; only the last 24 hours are kept."
+            "value": "The GPU shares RAM with the CPU: this is part of the RAM in use, not on top of it"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ghi mỗi phút vào thư mục Application Support, chỉ giữ 24 giờ gần nhất."
+            "value": "GPU dùng chung RAM với CPU: phần này đã nằm trong RAM đang dùng, không cộng thêm"
+          }
+        }
+      }
+    },
+    "GPU đang chạy %lld%%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPU load %lld%%"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPU đang chạy %lld%%"
+          }
+        }
+      }
+    },
+    "Ghi mỗi phút vào thư mục Application Support, giữ 7 ngày gần nhất (khoảng 240 KB).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recorded every minute in the Application Support folder; the last 7 days are kept (about 240 KB)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ghi mỗi phút vào thư mục Application Support, giữ 7 ngày gần nhất (khoảng 240 KB)."
           }
         }
       }
@@ -2973,6 +3561,22 @@
         }
       }
     },
+    "Ghi trang": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page outs"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ghi trang"
+          }
+        }
+      }
+    },
     "Ghi trang ra đĩa": {
       "localizations": {
         "en": {
@@ -2985,6 +3589,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ghi trang ra đĩa"
+          }
+        }
+      }
+    },
+    "GitHub trả về lỗi %lld.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub answered with error %lld."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub trả về lỗi %lld."
+          }
+        }
+      }
+    },
+    "GitHub đang giới hạn số lần hỏi từ mạng này. Thử lại sau một giờ.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub is limiting requests from this network. Try again in an hour."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub đang giới hạn số lần hỏi từ mạng này. Thử lại sau một giờ."
           }
         }
       }
@@ -3017,6 +3653,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Giải nén trang"
+          }
+        }
+      }
+    },
+    "Giải phóng khoảng %@. Ứng dụng đóng bình thường và có thể hỏi lưu tệp.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Frees about %@. The apps close normally and may ask to save files."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giải phóng khoảng %@. Ứng dụng đóng bình thường và có thể hỏi lưu tệp."
           }
         }
       }
@@ -3149,6 +3801,22 @@
         }
       }
     },
+    "Gửi thông báo khi ứng dụng này dùng nhiều RAM hơn ngưỡng, thay cho ngưỡng chung trong Cài đặt.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sends a notification when this app uses more RAM than the limit, in place of the general limit in Settings."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gửi thông báo khi ứng dụng này dùng nhiều RAM hơn ngưỡng, thay cho ngưỡng chung trong Cài đặt."
+          }
+        }
+      }
+    },
     "Hai bảng chia cùng một lượng RAM theo hai cách: Ứng dụng + Có thể huỷ + Bộ nhớ đệm tệp = Đang hoạt động + Không hoạt động + Đọc trước = %@. macOS không cho biết hai cách chia chồng lên nhau thế nào (ví dụ bao nhiêu bộ nhớ đệm đang không hoạt động), nên không có bảng chéo.": {
       "localizations": {
         "en": {
@@ -3209,6 +3877,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hiện cột"
+          }
+        }
+      }
+    },
+    "Hiện thêm swap đang dùng": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also show swap in use"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện thêm swap đang dùng"
           }
         }
       }
@@ -3337,6 +4021,22 @@
         }
       }
     },
+    "Hỏi GitHub về bản phát hành mới nhất, nhiều nhất 24 giờ một lần. Không gửi dữ liệu nào về máy của bạn và không tự cài.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asks GitHub for the latest release, at most once every 24 hours. Sends no data about your Mac and never installs anything by itself."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hỏi GitHub về bản phát hành mới nhất, nhiều nhất 24 giờ một lần. Không gửi dữ liệu nào về máy của bạn và không tự cài."
+          }
+        }
+      }
+    },
     "Khi RAM bắt đầu chật, macOS nén dữ liệu ít dùng lại thay vì ghi ra ổ đĩa.": {
       "localizations": {
         "en": {
@@ -3353,6 +4053,22 @@
         }
       }
     },
+    "Khi bấm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When pressed"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khi bấm"
+          }
+        }
+      }
+    },
     "Khi máy nóng, macOS giảm tốc CPU để hạ nhiệt, nên máy chậm hơn.": {
       "localizations": {
         "en": {
@@ -3365,6 +4081,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Khi máy nóng, macOS giảm tốc CPU để hạ nhiệt, nên máy chậm hơn."
+          }
+        }
+      }
+    },
+    "Khung hình cửa sổ, ảnh và video dùng chung với GPU": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window, image and video frames shared with the GPU"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khung hình cửa sổ, ảnh và video dùng chung với GPU"
           }
         }
       }
@@ -3449,6 +4181,22 @@
         }
       }
     },
+    "Không có cổng nào.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No ports."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có cổng nào."
+          }
+        }
+      }
+    },
     "Không có dữ liệu nén": {
       "localizations": {
         "en": {
@@ -3529,6 +4277,22 @@
         }
       }
     },
+    "Không có ứng dụng nào tên “%@”.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No app named “%@”."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có ứng dụng nào tên “%@”."
+          }
+        }
+      }
+    },
     "Không có ứng dụng nào.": {
       "localizations": {
         "en": {
@@ -3541,6 +4305,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Không có ứng dụng nào."
+          }
+        }
+      }
+    },
+    "Không có ứng dụng nền nào để thoát.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No background apps to quit."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có ứng dụng nền nào để thoát."
           }
         }
       }
@@ -3669,6 +4449,38 @@
         }
       }
     },
+    "Không kiểm tra được cập nhật: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not check for updates: %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không kiểm tra được cập nhật: %@"
+          }
+        }
+      }
+    },
+    "Không kết nối được GitHub. Kiểm tra mạng rồi thử lại.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not reach GitHub. Check your connection and try again."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không kết nối được GitHub. Kiểm tra mạng rồi thử lại."
+          }
+        }
+      }
+    },
     "Không lưu được snapshot": {
       "localizations": {
         "en": {
@@ -3781,6 +4593,22 @@
         }
       }
     },
+    "Không đọc được thông tin bản phát hành.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read the release information."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không đọc được thông tin bản phát hành."
+          }
+        }
+      }
+    },
     "Không đọc được: macOS chặn (SIP)": {
       "localizations": {
         "en": {
@@ -3861,6 +4689,22 @@
         }
       }
     },
+    "Khởi động lại %@: thoát bình thường (có thể hỏi lưu tệp) rồi tự mở lại.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart %@: quits normally (it may ask to save files), then opens again."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khởi động lại %@: thoát bình thường (có thể hỏi lưu tệp) rồi tự mở lại."
+          }
+        }
+      }
+    },
     "Khởi động lại ngay": {
       "localizations": {
         "en": {
@@ -3921,6 +4765,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Khởi động lần cuối cách đây %@."
+          }
+        }
+      }
+    },
+    "Kiểm tra cập nhật…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for Updates…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kiểm tra cập nhật…"
           }
         }
       }
@@ -4081,6 +4941,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lần trước: RAM trống %@"
+          }
+        }
+      }
+    },
+    "Lệnh khởi chạy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command line"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lệnh khởi chạy"
           }
         }
       }
@@ -4293,6 +5169,22 @@
         }
       }
     },
+    "Máy khác trong mạng có thể kết nối tới cổng này (nếu tường lửa cho phép).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other computers on the network can connect to this port (if the firewall allows it)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy khác trong mạng có thể kết nối tới cổng này (nếu tường lửa cho phép)."
+          }
+        }
+      }
+    },
     "Máy không nóng, chạy hết tốc độ.": {
       "localizations": {
         "en": {
@@ -4385,6 +5277,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mã số tiến trình."
+          }
+        }
+      }
+    },
+    "Mã và dữ liệu JavaScript": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JavaScript code and data"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mã và dữ liệu JavaScript"
           }
         }
       }
@@ -4485,6 +5393,22 @@
         }
       }
     },
+    "Mở bảng trên thanh menu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the menu bar panel"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở bảng trên thanh menu"
+          }
+        }
+      }
+    },
     "Mở cài đặt Pin": {
       "localizations": {
         "en": {
@@ -4497,6 +5421,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mở cài đặt Pin"
+          }
+        }
+      }
+    },
+    "Mở cửa sổ MacRAMMap": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the MacRAMMap window"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở cửa sổ MacRAMMap"
           }
         }
       }
@@ -4581,6 +5521,22 @@
         }
       }
     },
+    "Ngăn xếp của các luồng": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thread stacks"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngăn xếp của các luồng"
+          }
+        }
+      }
+    },
     "Người dùng": {
       "localizations": {
         "en": {
@@ -4593,6 +5549,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Người dùng"
+          }
+        }
+      }
+    },
+    "Ngưỡng RAM riêng": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAM limits per app"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngưỡng RAM riêng"
           }
         }
       }
@@ -4757,6 +5729,22 @@
         }
       }
     },
+    "Nén / swap": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compressed / swap"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nén / swap"
+          }
+        }
+      }
+    },
     "Nén trang": {
       "localizations": {
         "en": {
@@ -4901,6 +5889,22 @@
         }
       }
     },
+    "Phiên bản %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phiên bản %@"
+          }
+        }
+      }
+    },
     "Phân trang & swap": {
       "localizations": {
         "en": {
@@ -4913,6 +5917,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Phân trang & swap"
+          }
+        }
+      }
+    },
+    "Phím tắt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phím tắt"
           }
         }
       }
@@ -4949,6 +5969,22 @@
         }
       }
     },
+    "Phần không gian địa chỉ đã giữ chỗ. Không phải RAM thật.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address space set aside. Not actual RAM."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phần không gian địa chỉ đã giữ chỗ. Không phải RAM thật."
+          }
+        }
+      }
+    },
     "Phần trăm RAM (72%)": {
       "localizations": {
         "en": {
@@ -4961,6 +5997,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Phần trăm RAM (72%)"
+          }
+        }
+      }
+    },
+    "Phần đang nằm trong RAM (resident), kể cả trang dùng chung với tiến trình khác.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is in RAM now (resident), including pages shared with other processes."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phần đang nằm trong RAM (resident), kể cả trang dùng chung với tiến trình khác."
           }
         }
       }
@@ -5509,6 +6561,22 @@
         }
       }
     },
+    "Sao chép": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sao chép"
+          }
+        }
+      }
+    },
     "Sao chép PID": {
       "localizations": {
         "en": {
@@ -5653,6 +6721,22 @@
         }
       }
     },
+    "Swap ra": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap out"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap ra"
+          }
+        }
+      }
+    },
     "Swap tăng %@ trong 10 phút qua: máy đang dùng ổ đĩa thay cho RAM nên chậm hơn. Thoát bớt ứng dụng lớn.": {
       "localizations": {
         "en": {
@@ -5765,6 +6849,22 @@
         }
       }
     },
+    "System Integrity Protection và Hardened Runtime chặn việc đọc bộ nhớ của ứng dụng khác, kể cả với quyền quản trị. Vẫn xem được chính MacRAMMap và chương trình bạn tự biên dịch có quyền get-task-allow.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Integrity Protection and the Hardened Runtime block reading other apps' memory, even for administrators. You can still inspect MacRAMMap itself and programs you built with the get-task-allow entitlement."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Integrity Protection và Hardened Runtime chặn việc đọc bộ nhớ của ứng dụng khác, kể cả với quyền quản trị. Vẫn xem được chính MacRAMMap và chương trình bạn tự biên dịch có quyền get-task-allow."
+          }
+        }
+      }
+    },
     "Sắp hết": {
       "localizations": {
         "en": {
@@ -5809,6 +6909,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sẵn sàng"
+          }
+        }
+      }
+    },
+    "Sẽ báo khi %@ dùng quá %@ RAM.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You will be notified when %@ uses more than %@ of RAM."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sẽ báo khi %@ dùng quá %@ RAM."
           }
         }
       }
@@ -5893,6 +7009,22 @@
         }
       }
     },
+    "Số vùng": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regions"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Số vùng"
+          }
+        }
+      }
+    },
     "Thanh menu": {
       "localizations": {
         "en": {
@@ -5905,6 +7037,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Thanh menu"
+          }
+        }
+      }
+    },
+    "Thanh mini mức dùng RAM": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mini bar of RAM in use"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thanh mini mức dùng RAM"
+          }
+        }
+      }
+    },
+    "Thay cho ngưỡng chung với từng ứng dụng, kể cả khi ngưỡng chung đang tắt. Đặt nhanh bằng menu chuột phải ở màn hình Ứng dụng.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replaces the general limit for single apps, even when the general one is off. Quicker: right-click an app on the Apps screen."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thay cho ngưỡng chung với từng ứng dụng, kể cả khi ngưỡng chung đang tắt. Đặt nhanh bằng menu chuột phải ở màn hình Ứng dụng."
           }
         }
       }
@@ -5953,6 +7117,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Theo mục đích dùng"
+          }
+        }
+      }
+    },
+    "Theo ngưỡng chung": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use General Limit"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Theo ngưỡng chung"
           }
         }
       }
@@ -6329,6 +7509,22 @@
         }
       }
     },
+    "Thoát cùng lúc các ứng dụng đang mở mà bạn không dùng, sau khi xem danh sách": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit all the open apps you are not using at once, after reviewing the list"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thoát cùng lúc các ứng dụng đang mở mà bạn không dùng, sau khi xem danh sách"
+          }
+        }
+      }
+    },
     "Thoát cả %lld ứng dụng đang không dùng": {
       "localizations": {
         "en": {
@@ -6417,6 +7613,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "Thoát ứng dụng này sẽ giải phóng khoảng %@."
+          }
+        }
+      }
+    },
+    "Thoát ứng dụng nền": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit Background Apps"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thoát ứng dụng nền"
+          }
+        }
+      }
+    },
+    "Thoát ứng dụng nền?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit background apps?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thoát ứng dụng nền?"
+          }
+        }
+      }
+    },
+    "Thoát ứng dụng nền…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit Background Apps…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thoát ứng dụng nền…"
           }
         }
       }
@@ -6517,6 +7761,22 @@
         }
       }
     },
+    "Thêm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm"
+          }
+        }
+      }
+    },
     "Thêm ứng dụng…": {
       "localizations": {
         "en": {
@@ -6577,6 +7837,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Thông báo về một ứng dụng có nút Khởi động lại và Thoát; bấm vào thông báo để xem ứng dụng đó. Không báo ngốn CPU hay vượt ngưỡng cho ứng dụng bạn đang dùng."
+          }
+        }
+      }
+    },
+    "Thư viện của ứng dụng": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app's libraries"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thư viện của ứng dụng"
+          }
+        }
+      }
+    },
+    "Thư viện hệ thống, mọi ứng dụng dùng chung": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System libraries, shared by every app"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thư viện hệ thống, mọi ứng dụng dùng chung"
           }
         }
       }
@@ -6789,6 +8081,22 @@
         }
       }
     },
+    "Tiến trình này đã thoát.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This process has quit."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiến trình này đã thoát."
+          }
+        }
+      }
+    },
     "Tiến trình nền": {
       "localizations": {
         "en": {
@@ -6869,6 +8177,22 @@
         }
       }
     },
+    "Trang phát hành": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release Page"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trang phát hành"
+          }
+        }
+      }
+    },
     "Trang tệp macOS đọc sẵn nhưng chưa ai dùng tới. Bị bỏ đi đầu tiên khi cần RAM.": {
       "localizations": {
         "en": {
@@ -6901,6 +8225,22 @@
         }
       }
     },
+    "Trang đã bị sửa (dirty): macOS phải nén hoặc swap, không bỏ đi được.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modified pages (dirty): macOS must compress or swap them and cannot simply drop them."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trang đã bị sửa (dirty): macOS phải nén hoặc swap, không bỏ đi được."
+          }
+        }
+      }
+    },
     "Trang/giây": {
       "localizations": {
         "en": {
@@ -6917,6 +8257,22 @@
         }
       }
     },
+    "Trao đổi với driver": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exchange with drivers"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trao đổi với driver"
+          }
+        }
+      }
+    },
     "Trong %@ được ghi, áp lực bộ nhớ luôn Bình thường. Không cần dọn RAM hay nâng cấp.": {
       "localizations": {
         "en": {
@@ -6929,6 +8285,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Trong %@ được ghi, áp lực bộ nhớ luôn Bình thường. Không cần dọn RAM hay nâng cấp."
+          }
+        }
+      }
+    },
+    "Trong RAM": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In RAM"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trong RAM"
           }
         }
       }
@@ -7125,6 +8497,22 @@
         }
       }
     },
+    "Tìm ứng dụng để thoát hoặc khởi động lại": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find an app to quit or restart"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tìm ứng dụng để thoát hoặc khởi động lại"
+          }
+        }
+      }
+    },
     "Tìm ứng dụng, PID, tài khoản": {
       "localizations": {
         "en": {
@@ -7201,6 +8589,54 @@
         }
       }
     },
+    "Tải .dmg": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download .dmg"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tải .dmg"
+          }
+        }
+      }
+    },
+    "Tải .zip": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download .zip"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tải .zip"
+          }
+        }
+      }
+    },
+    "Tải về, thoát MacRAMMap rồi kéo bản mới vào Ứng dụng. Cài đặt và lịch sử được giữ nguyên.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download it, quit MacRAMMap, then drag the new version into Applications. Settings and history are kept."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tải về, thoát MacRAMMap rồi kéo bản mới vào Ứng dụng. Cài đặt và lịch sử được giữ nguyên."
+          }
+        }
+      }
+    },
     "Tần suất tự làm mới số liệu trong cửa sổ": {
       "localizations": {
         "en": {
@@ -7249,6 +8685,22 @@
         }
       }
     },
+    "Tệp ánh xạ vào bộ nhớ, kể cả mã của ứng dụng": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files mapped into memory, including the app's code"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tệp ánh xạ vào bộ nhớ, kể cả mã của ứng dụng"
+          }
+        }
+      }
+    },
     "Tệp được giữ sẵn để mở nhanh. macOS tự giải phóng khi cần.": {
       "localizations": {
         "en": {
@@ -7277,6 +8729,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tệp được tạo bởi phiên bản MacRAMMap mới hơn (định dạng %lld). Hãy cập nhật MacRAMMap."
+          }
+        }
+      }
+    },
+    "Tổ hợp phím": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keys"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tổ hợp phím"
           }
         }
       }
@@ -7377,6 +8845,22 @@
         }
       }
     },
+    "Tự kiểm tra mỗi ngày": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check automatically every day"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tự kiểm tra mỗi ngày"
+          }
+        }
+      }
+    },
     "Tự làm mới": {
       "localizations": {
         "en": {
@@ -7441,6 +8925,22 @@
         }
       }
     },
+    "Vùng ứng dụng tự cấp phát, không ghi mục đích": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regions the app allocated without stating a purpose"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vùng ứng dụng tự cấp phát, không ghi mục đích"
+          }
+        }
+      }
+    },
     "Vùng ứng dụng đánh dấu purgeable. macOS bỏ đi ngay khi cần RAM, không phải ghi ra ổ đĩa.": {
       "localizations": {
         "en": {
@@ -7457,18 +8957,18 @@
         }
       }
     },
-    "Vượt ngưỡng %lld GB bạn đặt. Khởi động lại thường lấy lại được nhiều RAM; thoát nếu bạn không cần nó.": {
+    "Vượt ngưỡng %@ bạn đặt. Khởi động lại thường lấy lại được nhiều RAM; thoát nếu bạn không cần nó.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Over the %lld GB limit you set. Restarting usually gets a lot of RAM back; quit it if you do not need it."
+            "value": "Above the %@ limit you set. Restarting usually gets much of that RAM back; quit it if you do not need it."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vượt ngưỡng %lld GB bạn đặt. Khởi động lại thường lấy lại được nhiều RAM; thoát nếu bạn không cần nó."
+            "value": "Vượt ngưỡng %@ bạn đặt. Khởi động lại thường lấy lại được nhiều RAM; thoát nếu bạn không cần nó."
           }
         }
       }
@@ -7501,6 +9001,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vẫn dọn RAM?"
+          }
+        }
+      }
+    },
+    "Xem & tải…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View & Download…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xem & tải…"
           }
         }
       }
@@ -7601,34 +9117,50 @@
         }
       }
     },
-    "Xoá lịch sử 24 giờ?": {
+    "Xoá lịch sử 7 ngày?": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear the 24-hour history?"
+            "value": "Delete the 7-day history?"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Xoá lịch sử 24 giờ?"
+            "value": "Xoá lịch sử 7 ngày?"
           }
         }
       }
     },
-    "Xoá lịch sử 24 giờ…": {
+    "Xoá lịch sử…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear 24-Hour History…"
+            "value": "Delete History…"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Xoá lịch sử 24 giờ…"
+            "value": "Xoá lịch sử…"
+          }
+        }
+      }
+    },
+    "Xoá ô tìm kiếm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear the search field"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xoá ô tìm kiếm"
           }
         }
       }
@@ -7661,6 +9193,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Xuất danh sách tiến trình (CSV)…"
+          }
+        }
+      }
+    },
+    "Xử lý ảnh": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image processing"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xử lý ảnh"
           }
         }
       }
@@ -7793,6 +9341,54 @@
         }
       }
     },
+    "macOS không cho xem vùng nhớ của tiến trình này": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS does not allow inspecting this process's memory"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS không cho xem vùng nhớ của tiến trình này"
+          }
+        }
+      }
+    },
+    "macOS không cho đọc cổng mạng của tiến trình này.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS does not allow reading this process's ports."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS không cho đọc cổng mạng của tiến trình này."
+          }
+        }
+      }
+    },
+    "macOS không cho đọc lệnh của tiến trình này.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS does not allow reading this process's command line."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS không cho đọc lệnh của tiến trình này."
+          }
+        }
+      }
+    },
     "macOS không cho ứng dụng thường đọc RAM của tiến trình hệ thống (root, WindowServer…), và bạn cũng không thể thoát chúng. Phần RAM đó vẫn được tính trong Tổng quan.": {
       "localizations": {
         "en": {
@@ -7805,6 +9401,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "macOS không cho ứng dụng thường đọc RAM của tiến trình hệ thống (root, WindowServer…), và bạn cũng không thể thoát chúng. Phần RAM đó vẫn được tính trong Tổng quan."
+          }
+        }
+      }
+    },
+    "macOS không nhận tổ hợp này, có thể ứng dụng khác đang dùng. Hãy chọn tổ hợp khác.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS refused this shortcut; another app may be using it. Choose a different one."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS không nhận tổ hợp này, có thể ứng dụng khác đang dùng. Hãy chọn tổ hợp khác."
           }
         }
       }
@@ -7953,6 +9565,62 @@
         }
       }
     },
+    "và %lld cổng khác": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "and %lld more port"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "and %lld more ports"
+                }
+              }
+            }
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "và %lld cổng khác"
+          }
+        }
+      }
+    },
+    "và %lld tiến trình khác": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "and %lld more process"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "and %lld more processes"
+                }
+              }
+            }
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "và %lld tiến trình khác"
+          }
+        }
+      }
+    },
     "Áp lực Cảnh báo / Nghiêm trọng": {
       "localizations": {
         "en": {
@@ -8029,6 +9697,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Áp lực bộ nhớ: %@"
+          }
+        }
+      }
+    },
+    "Âm thanh": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Âm thanh"
           }
         }
       }
@@ -8225,6 +9909,22 @@
         }
       }
     },
+    "Đang kiểm tra cập nhật…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking for updates…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang kiểm tra cập nhật…"
+          }
+        }
+      }
+    },
     "Đang ngốn CPU": {
       "localizations": {
         "en": {
@@ -8413,6 +10113,22 @@
         }
       }
     },
+    "Đang đọc bản đồ vùng nhớ…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading the VM map…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang đọc bản đồ vùng nhớ…"
+          }
+        }
+      }
+    },
     "Đang đọc danh sách tiến trình…": {
       "localizations": {
         "en": {
@@ -8525,6 +10241,22 @@
         }
       }
     },
+    "Đã bỏ ngưỡng RAM riêng của %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed %@'s own RAM limit."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã bỏ ngưỡng RAM riêng của %@."
+          }
+        }
+      }
+    },
     "Đã bỏ qua %@: không gợi ý thoát hay cảnh báo về ứng dụng này nữa (Cài đặt → Danh sách bỏ qua).": {
       "localizations": {
         "en": {
@@ -8581,6 +10313,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Đã cập nhật số liệu bộ nhớ"
+          }
+        }
+      }
+    },
+    "Đã ghi": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dirty"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã ghi"
           }
         }
       }
@@ -8737,6 +10485,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Đã nén (MB)"
+          }
+        }
+      }
+    },
+    "Đã sao chép": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã sao chép"
           }
         }
       }
@@ -8909,6 +10673,22 @@
         }
       }
     },
+    "Đặt ngưỡng RAM riêng…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a RAM Limit…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đặt ngưỡng RAM riêng…"
+          }
+        }
+      }
+    },
     "Đến": {
       "localizations": {
         "en": {
@@ -8925,18 +10705,66 @@
         }
       }
     },
-    "Để biểu tượng trên thanh menu, lịch sử 24 giờ và thông báo luôn hoạt động.": {
+    "Để biểu tượng trên thanh menu, lịch sử và thông báo luôn hoạt động.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keeps the menu bar icon, the 24-hour history and notifications always running."
+            "value": "Keeps the menu bar icon, the history and notifications always working."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Để biểu tượng trên thanh menu, lịch sử 24 giờ và thông báo luôn hoạt động."
+            "value": "Để biểu tượng trên thanh menu, lịch sử và thông báo luôn hoạt động."
+          }
+        }
+      }
+    },
+    "Để sau": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Để sau"
+          }
+        }
+      }
+    },
+    "Địa chỉ ảo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Virtual"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ ảo"
+          }
+        }
+      }
+    },
+    "Đọc lại": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read Again"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đọc lại"
           }
         }
       }
@@ -8989,6 +10817,22 @@
         }
       }
     },
+    "Đồ hoạ 2D": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2D graphics"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đồ hoạ 2D"
+          }
+        }
+      }
+    },
     "Đủ dùng": {
       "localizations": {
         "en": {
@@ -9021,6 +10865,22 @@
         }
       }
     },
+    "đang dùng · đã cấp phát %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "in use · %@ allocated"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "đang dùng · đã cấp phát %@"
+          }
+        }
+      }
+    },
     "đã thoát": {
       "localizations": {
         "en": {
@@ -9033,6 +10893,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "đã thoát"
+          }
+        }
+      }
+    },
+    "Ảnh đã giải nén": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decoded images"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ảnh đã giải nén"
           }
         }
       }

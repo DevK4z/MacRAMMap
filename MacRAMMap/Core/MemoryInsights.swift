@@ -109,6 +109,8 @@ final class MemoryInsightsEngine {
     nonisolated(unsafe) private let store: OpaquePointer? = mrm_rs_insights_new()
     private var lastActivation: [Int32: Date] = [:]
     nonisolated(unsafe) private var activationObserver: NSObjectProtocol?
+    /// The app in use: the last one in front other than MacRAMMap itself.
+    private(set) var inUsePID: Int32?
 
     /// Latest app-grouped process list (for menu bar "Top apps").
     private(set) var latestGroups: [ProcessMemoryInfo] = []
@@ -129,6 +131,7 @@ final class MemoryInsightsEngine {
         let now = Date()
         if let front = NSWorkspace.shared.frontmostApplication {
             lastActivation[front.processIdentifier] = now
+            if front.processIdentifier != getpid() { inUsePID = front.processIdentifier }
         }
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -139,6 +142,7 @@ final class MemoryInsightsEngine {
             guard let pid = app?.processIdentifier else { return }
             MainActor.assumeIsolated {
                 self?.lastActivation[pid] = Date()
+                if pid != getpid() { self?.inUsePID = pid }
             }
         }
     }

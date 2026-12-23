@@ -34,6 +34,13 @@ struct MacRAMMapApp: App {
         }
         .defaultSize(width: 1280, height: 820)
         .commands {
+            // ── App menu ───────────────────────────────────────────────────
+            CommandGroup(after: .appInfo) {
+                Button("Kiểm tra cập nhật…") {
+                    NotificationCenter.default.post(name: .actionCheckForUpdates, object: nil)
+                }
+            }
+
             // ── File menu: snapshots + CSV ─────────────────────────────────
             CommandGroup(after: .newItem) {
                 Button("Lưu snapshot…") {
@@ -76,6 +83,9 @@ struct MacRAMMapApp: App {
                     Button(MemoryCleanAction.simulatePressureCritical.title) {
                         NotificationCenter.default.post(name: .actionSimulateCriticalPressure, object: nil)
                     }
+                }
+                Button("Thoát ứng dụng nền…") {
+                    NotificationCenter.default.post(name: .actionQuitBackgroundApps, object: nil)
                 }
             }
         }

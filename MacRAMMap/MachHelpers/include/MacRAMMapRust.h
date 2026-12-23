@@ -75,6 +75,19 @@ int32_t mrm_rs_get_cpu_ticks(MrmCpuTicks *out_ticks);
 /// Convert Mach absolute-time ticks to nanoseconds using 128-bit arithmetic.
 uint64_t mrm_rs_mach_ticks_to_nanos(uint64_t ticks);
 
+/// Memory the GPU driver has allocated, out of the same RAM (Apple silicon and
+/// Intel integrated graphics). All zero when the driver reports nothing.
+typedef struct {
+    uint64_t in_use_bytes;
+    uint64_t allocated_bytes;
+    /// Percent of the GPU in use, -1 when unknown.
+    int32_t  utilization;
+    int32_t  available;
+} MrmGpuMemory;
+
+/// Reads the IOAccelerator statistics (IORegistry, ~20 µs).
+MrmGpuMemory mrm_rs_gpu_memory(void);
+
 // ─── Process Telemetry (Arena-Packed, Cached, Parallel) ──────────────────────
 
 /// A single process entry whose strings are stored as (offset, len) slices
@@ -92,6 +105,8 @@ typedef struct {
     uint32_t app_name_len;
     uint32_t exe_path_off;
     uint32_t exe_path_len;
+    /// Parent process, 0 when unknown.
+    int32_t  ppid;
 
     uint64_t physical_footprint;
     uint64_t resident_size;
@@ -145,6 +160,93 @@ void mrm_rs_shrink_caches(void);
 /// Look up a username for `uid` using the persistent Rust UID cache.
 /// Writes UTF-8 bytes into `out_buf` (no NUL terminator) and returns length.
 size_t mrm_rs_lookup_username(uint32_t uid, uint8_t *out_buf, size_t out_cap);
+
+// ─── On-demand Process Details ───────────────────────────────────────────────
+
+/// A TCP port in LISTEN state, or a bound UDP port.
+typedef struct {
+    int32_t  pid;
+    uint16_t port;
+    uint8_t  is_tcp;
+    uint8_t  _pad;
+    uint32_t addr_off;
+    uint32_t addr_len;
+} MrmPortRecord;
+
+typedef struct {
+    int32_t  pid;
+    uint32_t name_off;
+    uint32_t name_len;
+} MrmAncestorRecord;
+
+typedef struct {
+    const uint8_t           *strings;
+    size_t                   strings_len;
+    uint32_t                 command_off;
+    uint32_t                 command_len;
+    /// 0 when macOS does not let us read the command line / the descriptors.
+    uint8_t                  has_command;
+    uint8_t                  has_ports;
+    uint8_t                  _pad[6];
+    const MrmPortRecord     *ports;
+    size_t                   port_count;
+    /// The direct parent first, launchd last.
+    const MrmAncestorRecord *ancestors;
+    size_t                   ancestor_count;
+    void                    *_opaque;
+} MrmProcessDetails;
+
+/// Command line and ancestors of `pid`, and the ports `members` listen on
+/// (just `pid` when NULL). Only for the process the user selected.
+/// Free with `mrm_rs_free_process_details`.
+MrmProcessDetails mrm_rs_process_details(int32_t pid, const int32_t *members, size_t member_count);
+void mrm_rs_free_process_details(MrmProcessDetails details);
+
+// ─── VM Region Map ───────────────────────────────────────────────────────────
+
+/// Tags the core adds to the kernel's VM_MEMORY_* for untagged regions.
+#define MRM_TAG_MAPPED_FILE  1000u
+#define MRM_TAG_SHARED_CACHE 1001u
+
+typedef struct {
+    uint64_t address;
+    uint64_t size;
+    uint32_t resident_pages;
+    uint32_t dirty_pages;
+    uint32_t swapped_pages;
+    uint32_t tag;
+    int32_t  protection;
+    int32_t  max_protection;
+    uint32_t depth;
+    uint8_t  share_mode;
+    uint8_t  _pad[3];
+} MrmVmRegion;
+
+typedef struct {
+    uint32_t tag;
+    uint32_t region_count;
+    uint64_t virtual_bytes;
+    uint64_t resident_bytes;
+    uint64_t dirty_bytes;
+    uint64_t swapped_bytes;
+} MrmVmGroup;
+
+typedef struct {
+    const MrmVmGroup  *groups;
+    size_t             group_count;
+    /// The regions using the most memory, biggest first.
+    const MrmVmRegion *regions;
+    size_t             region_count;
+    /// 1 when macOS refuses access to the process; the rest is then empty.
+    int32_t            denied;
+    uint32_t           _pad;
+    void              *_opaque;
+} MrmVmMap;
+
+/// Walks the address space of `pid` (mach_vm_region_recurse).
+/// Free with `mrm_rs_free_vm_map`.
+MrmVmMap mrm_rs_vm_map(int32_t pid, size_t max_regions);
+void mrm_rs_free_vm_map(MrmVmMap map);
 
 // ─── History Analytics ───────────────────────────────────────────────────────
 
@@ -341,6 +443,48 @@ MrmByteBuffer mrm_rs_export_csv(const MrmCsvProcessInput *rows,
                                 bool                      include_bom);
 
 void mrm_rs_free_bytes(MrmByteBuffer buf);
+
+// ─── 7-Day History Store ─────────────────────────────────────────────────────
+
+/// One minute of history. Kept packed in 24 bytes: sizes are rounded to 64 KB
+/// and the time to a whole second.
+typedef struct {
+    double   time_ref_secs;
+    uint64_t used_bytes;
+    uint64_t app_bytes;
+    uint64_t wired_bytes;
+    uint64_t compressed_bytes;
+    uint64_t cached_bytes;
+    uint64_t swap_bytes;
+    /// 0 unknown, 1 normal, 2 warning, 4 critical.
+    int32_t  pressure;
+    /// 0…1, negative when unknown.
+    double   cpu_load;
+} MrmHistoryRecord;
+
+typedef struct MrmHistoryStore MrmHistoryStore;
+
+MrmHistoryStore *mrm_rs_history_store_new(void);
+void mrm_rs_history_store_free(MrmHistoryStore *store);
+size_t mrm_rs_history_store_count(const MrmHistoryStore *store);
+bool mrm_rs_history_store_get(const MrmHistoryStore *store, size_t index, MrmHistoryRecord *out);
+/// Adds a sample and drops those older than 7 days.
+void mrm_rs_history_store_push(MrmHistoryStore *store, const MrmHistoryRecord *record);
+void mrm_rs_history_store_expire(MrmHistoryStore *store, double now);
+void mrm_rs_history_store_clear(MrmHistoryStore *store);
+void mrm_rs_history_store_shrink(MrmHistoryStore *store);
+
+/// Replaces the contents with a file's. 0 = done, 1 = corrupt, 2 = written by
+/// a newer version; the store is unchanged unless 0 is returned.
+int32_t mrm_rs_history_store_decode(MrmHistoryStore *store, const uint8_t *bytes, size_t len);
+/// The file's bytes. Free with `mrm_rs_free_bytes`.
+MrmByteBuffer mrm_rs_history_store_encode(const MrmHistoryStore *store);
+
+void mrm_rs_history_store_summary(const MrmHistoryStore *store, double since, MrmHistorySummary *out);
+/// Free with `mrm_rs_free_history_bins`.
+MrmHistoryBinList mrm_rs_history_store_bins(const MrmHistoryStore *store, double since, double slot_secs);
+/// Swap in use at the first sample at or after `since`; false without one.
+bool mrm_rs_history_store_swap_since(const MrmHistoryStore *store, double since, uint64_t *out);
 
 #ifdef __cplusplus
 }

@@ -3,7 +3,8 @@
 //  MacRAMMapTests
 //
 //  HistorySummary (the 24-hour verdict), HistoryBin (chart slots) and
-//  HistoryRange (1 / 6 / 24 hour views).
+//  HistoryRange (1 / 6 / 24 hour and 7 day views), and the store:
+//  7 days in a binary file, migrated from the JSON file of 1.2.
 //
 
 import Foundation
@@ -106,17 +107,20 @@ struct HistoryBinTests {
 
 @Suite("HistoryRange")
 struct HistoryRangeTests {
-    @Test func keepsOnlyTheSamplesInRange() {
-        let samples = minuteSamples(180, from: start)            // 3 hours
-        let now = samples.last!.time
-        #expect(HistoryRange.oneHour.samples(samples, endingAt: now).count == 61)
-        #expect(HistoryRange.sixHours.samples(samples, endingAt: now).count == 180)
-        #expect(HistoryRange.day.samples([], endingAt: now).isEmpty)
+    @Test func slotsGiveAtMost168Points() {
+        for range in HistoryRange.allCases {
+            #expect(range.duration / range.slot <= 168)
+            #expect(range.duration <= MemoryHistoryStore.keepDuration)
+        }
     }
 
-    @Test func slotsGiveAtMost144Points() {
-        for range in HistoryRange.allCases {
-            #expect(range.duration / range.slot <= 144)
+    @Test func weekMarksFallOnLocalMidnight() throws {
+        let hanoi = try #require(TimeZone(identifier: "Asia/Ho_Chi_Minh"))
+        let end = Date(timeIntervalSince1970: 1_800_000_000)
+        let marks = HistoryRange.week.axisMarks(in: end.addingTimeInterval(-7 * 86_400)...end, timeZone: hanoi)
+        #expect(marks.count >= 6 && marks.count <= 7)
+        for mark in marks {
+            #expect((mark.timeIntervalSince1970 + 7 * 3_600).truncatingRemainder(dividingBy: 86_400) == 0)
         }
     }
 
@@ -142,5 +146,129 @@ struct HistoryRangeTests {
         for (a, b) in zip(marks, marks.dropFirst()) {
             #expect(b.timeIntervalSince(a) == 3 * 3_600)
         }
+    }
+}
+
+@Suite("MemoryHistoryStore")
+@MainActor
+struct MemoryHistoryStoreTests {
+    private let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("macrammap-tests-\(UUID().uuidString)", isDirectory: true)
+    private let now = start.addingTimeInterval(86_400)
+
+    private var binary: URL { folder.appendingPathComponent(MemoryHistoryStore.fileName) }
+    private var json: URL { folder.appendingPathComponent(MemoryHistoryStore.legacyFileName) }
+
+    private func fill(_ store: MemoryHistoryStore, minutes: Int, from first: Date) {
+        for m in 0..<minutes {
+            store.record(snapshot(at: first.addingTimeInterval(Double(m) * 60), swap: UInt64(m) * MiB), pressure: .normal)
+        }
+    }
+
+    private func writeLegacy(_ samples: [HistorySample]) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(samples).write(to: json)
+    }
+
+    @Test func survivesARestart() {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = MemoryHistoryStore(directory: folder, now: now)
+        fill(store, minutes: 90, from: start)
+        #expect(store.count == 90)
+        #expect(store.saveNow())
+
+        let again = MemoryHistoryStore(directory: folder, now: now)
+        #expect(again.count == 90)
+        #expect(again.sample(at: 89) == store.sample(at: 89))
+        #expect(again.sample(at: 90) == nil && again.sample(at: -1) == nil)
+        #expect(again.summary(since: start) == store.summary(since: start))
+        #expect(again.summary(since: start).averageUsed == 9 * GiB)
+        #expect(again.bins(since: start, slot: 600).count == 9)
+        #expect(again.swapBytes(since: start.addingTimeInterval(30 * 60)) == 30 * MiB)
+        #expect(again.swapBytes(since: now) == nil)
+    }
+
+    @Test func recordsOnceAMinute() {
+        let store = MemoryHistoryStore(directory: nil, now: now)
+        for seconds in stride(from: 0.0, through: 180, by: 5) {
+            store.record(snapshot(at: start.addingTimeInterval(seconds)), pressure: .normal)
+        }
+        #expect(store.count == 4)
+        #expect(store.version == 4)
+    }
+
+    @Test func aClockSetBackDoesNotStopRecording() {
+        let store = MemoryHistoryStore(directory: nil, now: now)
+        fill(store, minutes: 60, from: start)
+        store.record(snapshot(at: start.addingTimeInterval(1_800)), pressure: .normal)
+        #expect(store.sample(at: store.count - 1)?.time == start.addingTimeInterval(1_800))
+        store.record(snapshot(at: start.addingTimeInterval(1_860)), pressure: .normal)
+        #expect(store.sample(at: store.count - 1)?.time == start.addingTimeInterval(1_860))
+    }
+
+    @Test func takesOverTheJSONFile() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try writeLegacy(minuteSamples(120, from: start) { $0 < 5 ? .warning : .normal })
+
+        let store = MemoryHistoryStore(directory: folder, now: now)
+        #expect(store.count == 120)
+        #expect(store.sample(at: 0)?.pressureLevel == .warning)
+        #expect(abs((store.sample(at: 7)?.cpuLoad ?? 0) - 0.2) < 1e-4)
+        #expect(!FileManager.default.fileExists(atPath: json.path))
+        #expect(FileManager.default.fileExists(atPath: binary.path))
+        #expect(MemoryHistoryStore(directory: folder, now: now).count == 120)
+    }
+
+    @Test func onlyNewerJSONSamplesAreAdded() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = MemoryHistoryStore(directory: folder, now: now)
+        fill(store, minutes: 30, from: start)
+        store.saveNow()
+        // 1.2 ran again: its file overlaps by 10 minutes.
+        try writeLegacy(minuteSamples(30, from: start.addingTimeInterval(20 * 60)))
+        #expect(MemoryHistoryStore(directory: folder, now: now).count == 50)
+    }
+
+    @Test func damagedFilesStartOver() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("not a history".utf8).write(to: binary)
+        try Data("{broken".utf8).write(to: json)
+        let store = MemoryHistoryStore(directory: folder, now: now)
+        #expect(store.count == 0)
+        // An unreadable old file is left alone, not deleted.
+        #expect(FileManager.default.fileExists(atPath: json.path))
+        fill(store, minutes: 3, from: start)
+        #expect(store.saveNow())
+        #expect(MemoryHistoryStore(directory: folder, now: now).count == 3)
+    }
+
+    @Test func aFileFromANewerVersionIsNotOverwritten() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = MemoryHistoryStore(directory: folder, now: now)
+        fill(store, minutes: 3, from: start)
+        store.saveNow()
+        var data = try Data(contentsOf: binary)
+        data[4] = 9
+        try data.write(to: binary)
+
+        let newer = MemoryHistoryStore(directory: folder, now: now)
+        #expect(newer.count == 0)
+        fill(newer, minutes: 2, from: start)
+        #expect(!newer.saveNow())
+        #expect(try Data(contentsOf: binary) == data)
+    }
+
+    @Test func aWeekIsKeptInAbout240KB() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = MemoryHistoryStore(directory: folder, now: now)
+        fill(store, minutes: 8 * 1_440, from: start)
+        #expect(store.count >= 10_080 && store.count < 10_080 + 62)
+        store.saveNow()
+        #expect(try Data(contentsOf: binary).count < 250_000)
+        let end = start.addingTimeInterval(8 * 86_400)
+        #expect(store.bins(since: end.addingTimeInterval(-HistoryRange.week.duration), slot: HistoryRange.week.slot).count <= 169)
+        store.clear()
+        #expect(store.count == 0)
     }
 }

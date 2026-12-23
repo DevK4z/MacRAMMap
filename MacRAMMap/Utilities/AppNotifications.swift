@@ -21,6 +21,8 @@ extension Notification.Name {
     static let actionSaveSnapshot = Notification.Name("com.macrammap.action.saveSnapshot")
     static let actionOpenSnapshot = Notification.Name("com.macrammap.action.openSnapshot")
     static let actionExportCSV = Notification.Name("com.macrammap.action.exportCSV")
+    static let actionQuitBackgroundApps = Notification.Name("com.macrammap.action.quitBackgroundApps")
+    static let actionCheckForUpdates = Notification.Name("com.macrammap.action.checkForUpdates")
     /// .macrammap files opened from Finder; userInfo["urls"]: [URL].
     static let openSnapshotFiles = Notification.Name("com.macrammap.openSnapshotFiles")
 }

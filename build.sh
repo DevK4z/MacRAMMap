@@ -73,11 +73,11 @@ rm -rf "$ICONSET"
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$APP/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$APP/Contents/Info.plist"
 
-# ── Rust Core (libmacrammap_core.a) ─────────────────────────────────────────
+# ── Rust core (libmacrammap_core.a) and the `macrammap` command ─────────────
 if [ "$UNIVERSAL" = 1 ]; then
-  MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" "$SCRIPT_DIR/rust/build.sh" --universal
+  MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" "$SCRIPT_DIR/rust/build.sh" --cli --universal
 else
-  MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" "$SCRIPT_DIR/rust/build.sh" --arch "${ARCHS[0]}"
+  MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" "$SCRIPT_DIR/rust/build.sh" --cli --arch "${ARCHS[0]}"
 fi
 
 # ── Compile, one architecture at a time ─────────────────────────────────────
@@ -116,6 +116,7 @@ for arch in "${ARCHS[@]}"; do
     -o "$ARCH_DIR/MacRAMMap" \
     "$ARCH_DIR/MachHelpers.o" \
     "$RUST_LIB" \
+    -framework IOKit \
     "${SWIFT_SOURCES[@]}"
 
   BINARIES+=("$ARCH_DIR/MacRAMMap")
@@ -127,6 +128,10 @@ if [ "${#BINARIES[@]}" -gt 1 ]; then
 else
   cp "${BINARIES[0]}" "$APP/Contents/MacOS/MacRAMMap"
 fi
+
+# Signed by rust/build.sh; nested code must be signed before the app is.
+mkdir -p "$APP/Contents/Helpers"
+cp "$SCRIPT_DIR/rust/target/macrammap/macrammap" "$APP/Contents/Helpers/macrammap"
 
 echo "▶ Signing MacRAMMap.app..."
 codesign --force --sign - \

@@ -105,6 +105,7 @@ pub struct MrmProcessRecord {
     pub app_name_len: u32,
     pub exe_path_off: u32,
     pub exe_path_len: u32,
+    pub ppid: i32,
 
     pub physical_footprint: u64,
     pub resident_size: u64,
@@ -128,6 +129,33 @@ pub struct MrmProcessBatch {
     pub strings_len: usize,
     pub unreadable_count: usize,
     pub _opaque: *mut c_void,
+}
+
+impl MrmProcessBatch {
+    /// # Safety
+    /// The batch must not have been freed.
+    pub unsafe fn records(&self) -> &[MrmProcessRecord] {
+        if self.records.is_null() || self.count == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(self.records, self.count)
+        }
+    }
+
+    /// A string of one of the records, or None when it is absent.
+    ///
+    /// # Safety
+    /// The batch must not have been freed.
+    pub unsafe fn string(&self, off: u32, len: u32) -> Option<&str> {
+        if off == NO_STRING_OFFSET || self.strings.is_null() {
+            return None;
+        }
+        let arena = std::slice::from_raw_parts(self.strings, self.strings_len);
+        let start = off as usize;
+        arena
+            .get(start..start.checked_add(len as usize)?)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    }
 }
 
 struct OwnedBatch {
@@ -313,6 +341,7 @@ enum MetaRef {
 
 struct CollectedProc {
     pid: i32,
+    ppid: i32,
     meta: MetaRef,
     physical_footprint: u64,
     resident_size: u64,
@@ -549,6 +578,7 @@ fn collect_one_pid(
 
     Some(CollectedProc {
         pid,
+        ppid: bsd.ppid,
         meta,
         physical_footprint: phys_footprint,
         resident_size,
@@ -668,6 +698,7 @@ fn pack_batch(collected: &[CollectedProc], cache: &FastMap<i32, CachedProcMeta>)
             app_name_len,
             exe_path_off,
             exe_path_len,
+            ppid: item.ppid,
             physical_footprint: item.physical_footprint,
             resident_size: item.resident_size,
             compressed_size: item.compressed_size,

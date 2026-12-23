@@ -27,6 +27,9 @@ enum MemoryColors {
     static let cpu         = Color(red: 0.42, green: 0.40, blue: 0.92) // Indigo
     static let cpuSystem   = Color(red: 0.66, green: 0.62, blue: 0.98) // Light indigo
 
+    // ── GPU ────────────────────────────────────────────────────────────────
+    static let gpu         = Color(red: 0.88, green: 0.36, blue: 0.56) // Rose
+
     // ── Process Breakdown ──────────────────────────────────────────────────
     static let `private`   = Color(red: 0.22, green: 0.55, blue: 0.95)
     static let shared      = Color(red: 0.45, green: 0.72, blue: 0.96)

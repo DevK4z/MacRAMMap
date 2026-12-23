@@ -38,6 +38,7 @@ struct OverviewTab: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                     OverviewStatsGrid(viewModel: viewModel)
+                    GPUMemoryCard(viewModel: viewModel)
                     OverviewTechnicalCard(viewModel: viewModel)
                 }
                 .padding(20)

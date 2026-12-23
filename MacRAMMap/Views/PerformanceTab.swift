@@ -5,7 +5,7 @@
 //  "Hiệu năng" — why the Mac may feel slow and what to do about it:
 //    1. Kiểm tra nhanh: RAM, CPU, swap, heat, leaks, Low Power Mode, disk
 //    2. CPU now, and the apps using the most of it
-//    3. The last 24 hours of RAM, swap, pressure and CPU, with a verdict
+//    3. The last hours or days of RAM, swap, pressure and CPU, with a verdict
 //
 //  Every card is its own view reading only its own data, like Overview.
 //
@@ -318,7 +318,7 @@ private struct TopCPUAppsCard: View {
     }
 }
 
-// MARK: - 24-Hour History
+// MARK: - History
 
 private struct HistoryCard: View {
     let viewModel: MemoryMonitorViewModel
@@ -327,17 +327,12 @@ private struct HistoryCard: View {
     var body: some View {
         // Changes once a minute (one sample a minute), so this card is
         // redrawn once a minute, not with every snapshot.
-        let all = viewModel.historySamples
-        let now = all.last?.time ?? Date()
-        let samples = range.samples(all, endingAt: now)
-        let summary = HistorySummary(samples: samples)
-        let bins = HistoryBin.bins(from: samples, slot: range.slot)
-        let domain = now.addingTimeInterval(-range.duration)...now
+        let (summary, bins, domain) = viewModel.historyView(range)
 
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 SectionHeader(
-                    title: "\(range.title) qua",
+                    title: String(localized: "\(range.title) qua"),
                     subtitle: String(localized: "Ghi mỗi phút, cả khi cửa sổ đóng. Không ghi khi máy ngủ hoặc MacRAMMap không chạy."),
                     systemImage: "clock.arrow.circlepath",
                     tint: .secondary
@@ -489,11 +484,17 @@ private struct HistoryCard: View {
         }
     }
 
-    /// A label every 15 minutes, hour or 3 hours depending on the range.
+    /// A label every 15 minutes, hour, 3 hours or day depending on the range.
     private func timeAxis(_ domain: ClosedRange<Date>) -> some AxisContent {
-        AxisMarks(values: range.axisMarks(in: domain)) { _ in
+        AxisMarks(values: range.axisMarks(in: domain)) { mark in
             AxisGridLine()
-            AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+            if range == .week {
+                AxisValueLabel {
+                    if let date = mark.as(Date.self) { Text(verbatim: DisplayFormat.dayAndMonth(date)) }
+                }
+            } else {
+                AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+            }
         }
     }
 

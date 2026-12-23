@@ -8,7 +8,7 @@
 //    • A new leak suspect is detected
 //    • An app keeps the CPU busy for minutes (not the one in front)
 //    • The startup disk is nearly full
-//    • An app uses more RAM than the limit set in Settings (off by default)
+//    • An app uses more RAM than its limit, general or its own (off by default)
 //
 //  Each kind can be turned off in Settings (see AlertKind). Alerts about
 //  an app carry Khởi động lại / Thoát buttons; clicking one opens the app
@@ -191,14 +191,16 @@ final class MemoryAlertNotifier {
     func evaluate(
         snapshot: SystemMemorySnapshot,
         pressure: MemoryPressureLevel,
-        topApps: [ProcessMemoryInfo],
+        apps: [ProcessMemoryInfo],
         leaks: [LeakSuspect],
         hogs: [CPUHog],
         disk: DiskStatus?,
-        ignoredKeys: Set<String> = []
+        ignoredKeys: Set<String> = [],
+        appLimits: [AppMemoryLimit] = []
     ) {
+        // `apps`: every app row, biggest first.
         let now = Date()
-        let topList = Self.topAppsLine(topApps)
+        let topList = Self.topAppsLine(apps)
 
         // ── Pressure ───────────────────────────────────────────────────────
         if pressure.rawValue > lastPressureLevel.rawValue,
@@ -260,24 +262,25 @@ final class MemoryAlertNotifier {
         }
 
         // ── Apps over the user's limit ─────────────────────────────────────
-        // Not the app in front either; once per app every 2 hours.
-        let limitGB = UserDefaults.standard.double(forKey: Self.appLimitKey)
-        if limitGB > 0 {
-            let limit = UInt64(limitGB * 1_073_741_824)
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            lastLimitAlert = lastLimitAlert.filter { now.timeIntervalSince($0.value) < limitCooldown }
-            for app in topApps where app.physicalFootprint >= limit && app.pid != front {
-                let key = MemoryInsightsEngine.historyKey(for: app)
-                guard lastLimitAlert[key] == nil, !ignoredKeys.contains(key) else { continue }
-                lastLimitAlert[key] = now
-                send(
-                    .appLimit,
-                    id: "limit-\(app.pid)",
-                    title: String(localized: "\(app.displayName) đang dùng \(ByteFormatter.format(app.physicalFootprint)) RAM"),
-                    body: String(localized: "Vượt ngưỡng \(Int(limitGB)) GB bạn đặt. Khởi động lại thường lấy lại được nhiều RAM; thoát nếu bạn không cần nó."),
-                    target: resolveTarget?(app.pid)
-                )
-            }
+        // Every app, not only the biggest: its own limit may be small. Not
+        // the app in front either; once per app every 2 hours.
+        let over = AppLimits.exceeded(
+            in: apps,
+            generalGB: UserDefaults.standard.double(forKey: Self.appLimitKey),
+            limits: appLimits,
+            ignoredKeys: ignoredKeys,
+            frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier
+        )
+        lastLimitAlert = lastLimitAlert.filter { now.timeIntervalSince($0.value) < limitCooldown }
+        for (app, key, limitGB) in over where lastLimitAlert[key] == nil {
+            lastLimitAlert[key] = now
+            send(
+                .appLimit,
+                id: "limit-\(app.pid)",
+                title: String(localized: "\(app.displayName) đang dùng \(ByteFormatter.format(app.physicalFootprint)) RAM"),
+                body: String(localized: "Vượt ngưỡng \(AppLimits.title(gb: limitGB)) bạn đặt. Khởi động lại thường lấy lại được nhiều RAM; thoát nếu bạn không cần nó."),
+                target: resolveTarget?(app.pid)
+            )
         }
 
         // ── Startup disk ───────────────────────────────────────────────────

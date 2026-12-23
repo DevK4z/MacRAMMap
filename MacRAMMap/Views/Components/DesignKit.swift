@@ -388,6 +388,13 @@ struct AppIconView: View {
 // MARK: - Formatting Helpers
 
 enum DisplayFormat {
+    /// "23/12" (Vietnamese) or "12/23" (English).
+    static func dayAndMonth(_ date: Date) -> String {
+        let comps = Calendar.current.dateComponents([.day, .month], from: date)
+        let day = comps.day ?? 0, month = comps.month ?? 0
+        return AppLanguage.isVietnamese ? "\(day)/\(month)" : "\(month)/\(day)"
+    }
+
     /// "14:05:09" (Vietnamese) or "2:05:09 PM" (English) without allocating ICU formatters.
     static func time(_ date: Date) -> String {
         let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: date)

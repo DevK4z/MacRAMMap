@@ -2,12 +2,17 @@
 // macOS SDK headers so arm64/x86_64 struct layouts and macro constants are
 // always authoritative.
 
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <arpa/inet.h>
 #include <errno.h>
 #include <libproc.h>
 #include <mach/host_info.h>
 #include <mach/mach.h>
 #include <mach/mach_host.h>
 #include <mach/mach_time.h>
+#include <mach/mach_vm.h>
+#include <mach/shared_region.h>
 #include <mach/task.h>
 #include <mach/task_info.h>
 #include <mach/vm_statistics.h>
@@ -59,6 +64,7 @@ typedef struct {
 
 typedef struct {
     uint32_t uid;
+    int32_t ppid;
     uint64_t start_tvsec;
     uint64_t start_tvusec;
     uint8_t name_len;
@@ -210,6 +216,7 @@ int32_t mrm_shim_proc_bsdinfo(int32_t pid, MrmShimBsdInfo *out) {
         return 0;
     }
     out->uid = (uint32_t)bsd.pbi_uid;
+    out->ppid = (int32_t)bsd.pbi_ppid;
     out->start_tvsec = bsd.pbi_start_tvsec;
     out->start_tvusec = bsd.pbi_start_tvusec;
 
@@ -304,4 +311,240 @@ int32_t mrm_shim_lookup_pwuid(uint32_t uid, uint8_t *out_buf, size_t out_cap) {
         return written;
     }
     return -1;
+}
+
+// ─── On-demand process details (one selected process, never the whole list) ──
+
+/// Parent PID and short name of any process, including those of other users
+/// (PROC_PIDT_SHORTBSDINFO is not restricted to the caller's own processes).
+int32_t mrm_shim_proc_short_info(int32_t pid, int32_t *ppid, uint8_t *comm, uint32_t cap) {
+    struct proc_bsdshortinfo info;
+    int ret = proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, (int)sizeof(info));
+    if (ret < (int)sizeof(info)) {
+        return -1;
+    }
+    *ppid = (int32_t)info.pbsi_ppid;
+    size_t len = strnlen(info.pbsi_comm, sizeof(info.pbsi_comm));
+    if (len > cap) {
+        len = cap;
+    }
+    memcpy(comm, info.pbsi_comm, len);
+    return (int32_t)len;
+}
+
+/// Largest KERN_PROCARGS2 result the kernel can return.
+size_t mrm_shim_arg_max(void) {
+    int mib[2] = {CTL_KERN, KERN_ARGMAX};
+    int value = 0;
+    size_t size = sizeof(value);
+    if (sysctl(mib, 2, &value, &size, NULL, 0) != 0 || value <= 0) {
+        return 1u << 20;
+    }
+    return (size_t)value;
+}
+
+/// Raw KERN_PROCARGS2 block of a process. Returns its length, or 0 when macOS
+/// refuses (another user's process) or the process is gone.
+size_t mrm_shim_proc_args(int32_t pid, uint8_t *buf, size_t cap) {
+    int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
+    size_t size = cap;
+    if (sysctl(mib, 3, buf, &size, NULL, 0) != 0) {
+        return 0;
+    }
+    return size;
+}
+
+typedef struct {
+    uint16_t port;
+    uint8_t protocol; // IPPROTO_TCP or IPPROTO_UDP
+    uint8_t vflag;    // INI_IPV4 | INI_IPV6
+    uint8_t addr[16]; // IPv4 in the first 4 bytes, or IPv6
+} MrmShimPort;
+
+/// Listening TCP and bound, unconnected UDP sockets of a process, one entry
+/// per descriptor. Returns the count, or -1 when the descriptors are unreadable.
+int32_t mrm_shim_listening_ports(int32_t pid, MrmShimPort *out, int32_t cap) {
+    int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (size <= 0) {
+        return -1;
+    }
+    // Room for descriptors opened between the two calls.
+    size += 32 * (int)sizeof(struct proc_fdinfo);
+    struct proc_fdinfo *fds = (struct proc_fdinfo *)malloc((size_t)size);
+    if (fds == NULL) {
+        return -1;
+    }
+    int got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, size);
+    if (got <= 0) {
+        free(fds);
+        return -1;
+    }
+    int32_t count = 0;
+    int total = got / (int)sizeof(struct proc_fdinfo);
+    for (int i = 0; i < total && count < cap; i++) {
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) {
+            continue;
+        }
+        struct socket_fdinfo si;
+        if (proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, (int)sizeof(si)) <
+            (int)sizeof(si)) {
+            continue;
+        }
+        const struct in_sockinfo *in;
+        uint8_t protocol;
+        if (si.psi.soi_kind == SOCKINFO_TCP) {
+            if (si.psi.soi_proto.pri_tcp.tcpsi_state != TSI_S_LISTEN) {
+                continue;
+            }
+            in = &si.psi.soi_proto.pri_tcp.tcpsi_ini;
+            protocol = IPPROTO_TCP;
+        } else if (si.psi.soi_kind == SOCKINFO_IN && si.psi.soi_protocol == IPPROTO_UDP) {
+            in = &si.psi.soi_proto.pri_in;
+            if (in->insi_fport != 0) {
+                continue;
+            }
+            protocol = IPPROTO_UDP;
+        } else {
+            continue;
+        }
+        uint16_t port = ntohs((uint16_t)in->insi_lport);
+        if (port == 0) {
+            continue;
+        }
+        MrmShimPort *entry = &out[count++];
+        memset(entry, 0, sizeof(*entry));
+        entry->port = port;
+        entry->protocol = protocol;
+        entry->vflag = in->insi_vflag;
+        if (in->insi_vflag & INI_IPV6) {
+            memcpy(entry->addr, &in->insi_laddr.ina_6, 16);
+        } else {
+            memcpy(entry->addr, &in->insi_laddr.ina_46.i46a_addr4, 4);
+        }
+    }
+    free(fds);
+    return count;
+}
+
+// ─── GPU memory (IOAccelerator) ──────────────────────────────────────────────
+
+typedef struct {
+    uint64_t in_use;
+    uint64_t allocated;
+    int32_t utilization; // percent, -1 when not reported
+    int32_t found;       // 1 when a GPU reported its memory
+} MrmShimGpu;
+
+static int shim_dict_i64(CFDictionaryRef dict, CFStringRef key, int64_t *out) {
+    CFTypeRef value = CFDictionaryGetValue(dict, key);
+    return value != NULL && CFGetTypeID(value) == CFNumberGetTypeID() &&
+           CFNumberGetValue((CFNumberRef)value, kCFNumberSInt64Type, out);
+}
+
+/// System memory held by every GPU that reports it. All zero (found = 0) on
+/// machines whose driver does not publish these statistics.
+void mrm_shim_gpu_memory(MrmShimGpu *out) {
+    memset(out, 0, sizeof(*out));
+    out->utilization = -1;
+    io_iterator_t iterator = IO_OBJECT_NULL;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"),
+                                     &iterator) != KERN_SUCCESS) {
+        return;
+    }
+    io_service_t service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        // Only this one property: the whole dictionary is far bigger.
+        CFTypeRef stats = IORegistryEntryCreateCFProperty(
+            service, CFSTR("PerformanceStatistics"), kCFAllocatorDefault, 0);
+        if (stats != NULL) {
+            if (CFGetTypeID(stats) == CFDictionaryGetTypeID()) {
+                CFDictionaryRef dict = (CFDictionaryRef)stats;
+                int64_t value = 0;
+                if (shim_dict_i64(dict, CFSTR("In use system memory"), &value) && value >= 0) {
+                    out->in_use += (uint64_t)value;
+                    out->found = 1;
+                }
+                if (shim_dict_i64(dict, CFSTR("Alloc system memory"), &value) && value >= 0) {
+                    out->allocated += (uint64_t)value;
+                    out->found = 1;
+                }
+                if (shim_dict_i64(dict, CFSTR("Device Utilization %"), &value) && value >= 0 &&
+                    value > out->utilization) {
+                    out->utilization = value > 100 ? 100 : (int32_t)value;
+                }
+            }
+            CFRelease(stats);
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iterator);
+}
+
+// ─── VM region walk ──────────────────────────────────────────────────────────
+
+typedef struct {
+    uint64_t address;
+    uint64_t size;
+    uint32_t pages_resident;
+    uint32_t pages_dirtied;
+    uint32_t pages_swapped;
+    uint32_t user_tag;
+    int32_t protection;
+    int32_t max_protection;
+    uint32_t depth;
+    uint8_t share_mode;
+    uint8_t external_pager;
+    uint8_t is_submap;
+    uint8_t in_shared_region;
+} MrmShimRegion;
+
+/// Task port for `pid`, or 0 when macOS refuses. Release with
+/// mrm_shim_release_task.
+uint32_t mrm_shim_task_port(int32_t pid) {
+    if (pid == getpid()) {
+        return mach_task_self();
+    }
+    task_t task = MACH_PORT_NULL;
+    return task_for_pid(mach_task_self(), pid, &task) == KERN_SUCCESS ? task : MACH_PORT_NULL;
+}
+
+void mrm_shim_release_task(uint32_t task) {
+    if (task != MACH_PORT_NULL && task != mach_task_self()) {
+        mach_port_deallocate(mach_task_self(), task);
+    }
+}
+
+/// The region at or after `address`, `depth` submaps deep. Returns 1, or 0
+/// past the last region.
+int32_t mrm_shim_vm_region(uint32_t task, uint64_t address, uint32_t depth, MrmShimRegion *out) {
+    mach_vm_address_t addr = address;
+    mach_vm_size_t size = 0;
+    natural_t level = depth;
+    vm_region_submap_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+    memset(&info, 0, sizeof(info));
+    if (mach_vm_region_recurse(task, &addr, &size, &level, (vm_region_recurse_info_t)&info,
+                               &count) != KERN_SUCCESS) {
+        return 0;
+    }
+    out->address = addr;
+    out->size = size;
+    out->pages_resident = info.pages_resident;
+    out->pages_dirtied = info.pages_dirtied;
+    out->pages_swapped = info.pages_swapped_out;
+    out->user_tag = info.user_tag;
+    out->protection = info.protection;
+    out->max_protection = info.max_protection;
+    out->depth = level;
+    out->share_mode = info.share_mode;
+    out->external_pager = info.external_pager;
+    out->is_submap = info.is_submap ? 1 : 0;
+#if defined(__arm64__)
+    out->in_shared_region = addr >= SHARED_REGION_BASE_ARM64 &&
+                            addr - SHARED_REGION_BASE_ARM64 < SHARED_REGION_SIZE_ARM64;
+#else
+    out->in_shared_region = addr >= SHARED_REGION_BASE_X86_64 &&
+                            addr - SHARED_REGION_BASE_X86_64 < SHARED_REGION_SIZE_X86_64;
+#endif
+    return 1;
 }

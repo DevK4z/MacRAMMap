@@ -139,6 +139,10 @@ pub fn export_csv(
         buf.extend_from_slice(b"\r\n");
     }
 
+    into_ffi_bytes(buf)
+}
+
+pub fn into_ffi_bytes(buf: Vec<u8>) -> MrmByteBuffer {
     let boxed = Box::new(buf);
     let data = boxed.as_ptr();
     let len = boxed.len();
