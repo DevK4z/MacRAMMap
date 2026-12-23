@@ -1,6 +1,6 @@
 cask "macrammap" do
   version "1.3.0"
-  sha256 :no_check # tools/update_cask.sh fills this in once the release is out
+  sha256 "eac90a8deaf088c030cd2d85ded50f33af15cc4af9e94fe46275f227ff08228c"
 
   url "https://github.com/DevK4z/MacRAMMap/releases/download/v#{version}/MacRAMMap-#{version}-universal.dmg"
   name "MacRAMMap"
