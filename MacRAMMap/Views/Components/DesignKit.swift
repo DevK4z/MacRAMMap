@@ -2,38 +2,14 @@
 //  DesignKit.swift
 //  MacRAMMap
 //
-//  Shared visual building blocks so every screen looks consistent:
-//  cards, section headers, the RAM ring gauge, the composition bar,
-//  app icons and status pills.
+//  Shared building blocks: section headers, the ring gauge, the parts RAM
+//  is split into, app icons, status pills and empty states. Surfaces, cards
+//  and buttons are in Theme.swift, the RAM map in MemoryMapView.swift.
 //
 
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
-
-// MARK: - Card
-
-struct CardModifier: ViewModifier {
-    var padding: CGFloat = 16
-    var fillHeight: Bool = false
-
-    func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-    }
-}
-
-extension View {
-    func card(padding: CGFloat = 16, fillHeight: Bool = false) -> some View {
-        modifier(CardModifier(padding: padding, fillHeight: fillHeight))
-    }
-}
 
 // MARK: - Fill Layout
 
@@ -64,23 +40,17 @@ struct FillAvailableSpace: Layout {
 struct SectionHeader<Trailing: View>: View {
     let title: String
     var subtitle: String? = nil
-    var systemImage: String? = nil
-    var tint: Color = .accentColor
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .foregroundStyle(tint)
-                    .font(.system(size: 13, weight: .semibold))
-            }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: title)
-                    .font(.headline)
+                    .font(.system(size: 16, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(verbatim: subtitle)
-                        .font(.caption)
+                        .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -91,8 +61,8 @@ struct SectionHeader<Trailing: View>: View {
 }
 
 extension SectionHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String? = nil, systemImage: String? = nil, tint: Color = .accentColor) {
-        self.init(title: title, subtitle: subtitle, systemImage: systemImage, tint: tint) { EmptyView() }
+    init(title: String, subtitle: String? = nil) {
+        self.init(title: title, subtitle: subtitle) { EmptyView() }
     }
 }
 
@@ -107,11 +77,12 @@ struct RingGauge<Center: View>: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: lineWidth)
             // Solid stroke, no implicit animation: the value changes every few
             // seconds, and an animated conic gradient is drawn on the CPU each
             // frame (it was most of the app's idle CPU use).
             Circle()
+                .inset(by: lineWidth / 2)
                 .trim(from: 0, to: min(max(fraction, 0), 1))
                 .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
@@ -122,33 +93,42 @@ struct RingGauge<Center: View>: View {
 
 // MARK: - Memory Composition
 
-/// One slice of physical RAM, as shown on the composition bar.
+/// One part of physical RAM, as shown on the RAM map and in the breakdowns.
 struct MemorySlice: Identifiable {
     let id: String
     let name: String
     let detail: String
     let bytes: UInt64
     let color: Color
+    /// Drawn as an outline: RAM nothing is in.
+    var isEmpty = false
 }
 
 enum MemoryComposition {
-    /// RAM split into the parts a user can reason about. The slices add up to
-    /// total RAM: what the kernel does not count is the reserved part.
+    /// RAM split into the parts a user can reason about, in the order of the
+    /// RAM map. They add up to total RAM: what the kernel does not count
+    /// (kept by firmware from boot) goes with the unused part.
     static func slices(for s: SystemMemorySnapshot) -> [MemorySlice] {
-        var slices = [
-            MemorySlice(id: "app", name: String(localized: "Ứng dụng"), detail: String(localized: "Bộ nhớ các ứng dụng đang mở. Chỉ giảm khi thoát ứng dụng."),
+        let counted = s.appMemoryBytes &+ s.compressorBytes &+ s.wiredBytes &+ s.cachedFilesBytes
+        let original = ByteFormatter.format(s.totalUncompressedInCompressor)
+        return [
+            MemorySlice(id: "app", name: String(localized: "Ứng dụng"),
+                        detail: String(localized: "Ứng dụng: phần các ứng dụng đang giữ. Thoát ứng dụng sẽ lấy lại phần này."),
                         bytes: s.appMemoryBytes, color: MemoryColors.appMemory),
-            MemorySlice(id: "wired", name: String(localized: "Cố định"), detail: String(localized: "Nhân hệ thống và driver dùng. Không thể giải phóng."),
-                        bytes: s.wiredBytes, color: MemoryColors.wired),
-            MemorySlice(id: "compressed", name: String(localized: "Đã nén"), detail: String(localized: "Dữ liệu macOS nén lại để tiết kiệm RAM."),
+            MemorySlice(id: "compressed", name: String(localized: "Đã nén"),
+                        detail: String(localized: "Đã nén: dữ liệu ít dùng được macOS nén lại, gốc là \(original)."),
                         bytes: s.compressorBytes, color: MemoryColors.compressed),
-            MemorySlice(id: "cache", name: String(localized: "Bộ nhớ đệm"), detail: String(localized: "Tệp được giữ sẵn để mở nhanh. macOS tự giải phóng khi cần."),
+            MemorySlice(id: "wired", name: String(localized: "Cố định"),
+                        detail: String(localized: "Cố định: nhân hệ thống và driver giữ, không thể giải phóng."),
+                        bytes: s.wiredBytes, color: MemoryColors.wired),
+            MemorySlice(id: "cache", name: String(localized: "Bộ nhớ đệm"),
+                        detail: String(localized: "Bộ nhớ đệm: tệp mở gần đây. macOS tự giải phóng khi cần."),
                         bytes: s.cachedFilesBytes, color: MemoryColors.fileCache),
-            MemorySlice(id: "free", name: String(localized: "Trống"), detail: String(localized: "Chưa dùng tới."),
-                        bytes: s.freeBytes, color: MemoryColors.free),
+            MemorySlice(id: "free", name: String(localized: "Trống"),
+                        detail: String(localized: "Trống: chưa dùng, gồm cả phần macOS giữ riêng."),
+                        bytes: s.totalPhysicalMemory > counted ? s.totalPhysicalMemory - counted : 0,
+                        color: MemoryColors.free, isEmpty: true),
         ]
-        MemoryBreakdown.appendReserved(to: &slices, total: s.totalPhysicalMemory)
-        return slices
     }
 }
 
@@ -228,28 +208,6 @@ enum MemoryBreakdown {
     }
 }
 
-struct CompositionBar: View {
-    let slices: [MemorySlice]
-    let total: UInt64
-    var height: CGFloat = 14
-
-    var body: some View {
-        GeometryReader { geo in
-            HStack(spacing: 2) {
-                ForEach(slices.filter { $0.bytes > 0 }) { slice in
-                    Rectangle()
-                        .fill(slice.color)
-                        .frame(width: max(2, geo.size.width * CGFloat(Double(slice.bytes) / Double(max(total, 1))) - 2))
-                        .help("\(slice.name): \(ByteFormatter.format(slice.bytes)) — \(slice.detail)")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(height: height)
-        .clipShape(Capsule())
-    }
-}
-
 // MARK: - Status Pill
 
 struct StatusPill: View {
@@ -272,9 +230,17 @@ struct StatusPill: View {
     }
 }
 
-extension MemoryPressureLevel {
-    @MainActor var pill: StatusPill {
-        StatusPill(text: label, systemImage: systemImage, color: color)
+/// The pressure level as a filled sign.
+struct StatusIcon: View {
+    let level: MemoryPressureLevel
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: level.systemImage)
+            .font(.system(size: size, weight: .semibold))
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(MemoryColors.dynamic(light: 0xFFFFFF, dark: 0x0D1A12), level.color)
+            .accessibilityLabel(Text(verbatim: level.label))
     }
 }
 
@@ -393,6 +359,15 @@ enum DisplayFormat {
         let comps = Calendar.current.dateComponents([.day, .month], from: date)
         let day = comps.day ?? 0, month = comps.month ?? 0
         return AppLanguage.isVietnamese ? "\(day)/\(month)" : "\(month)/\(day)"
+    }
+
+    /// "14:05" (Vietnamese) or "2:05 PM" (English).
+    static func hourMinute(_ date: Date) -> String {
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let h = comps.hour ?? 0, m = comps.minute ?? 0
+        let mm = m < 10 ? "0\(m)" : "\(m)"
+        if AppLanguage.isVietnamese { return "\(h < 10 ? "0" : "")\(h):\(mm)" }
+        return "\(h % 12 == 0 ? 12 : h % 12):\(mm) \(h >= 12 ? "PM" : "AM")"
     }
 
     /// "14:05:09" (Vietnamese) or "2:05:09 PM" (English) without allocating ICU formatters.

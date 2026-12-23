@@ -10,7 +10,7 @@ import AppKit
 
 /// What the menu bar shows (Cài đặt → Thanh menu).
 enum MenuBarStyle: String, CaseIterable, Identifiable, Sendable {
-    case percent, used, available, percentAndCPU, iconOnly, dot, bar
+    case iconOnly, percent, used, available, percentAndCPU, dot, bar
 
     static let defaultsKey = "menuBarStyle"
     static let showsSwapKey = "menuBarShowsSwap"
@@ -19,13 +19,27 @@ enum MenuBarStyle: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .percent:       String(localized: "Phần trăm RAM (72%)")
-        case .used:          String(localized: "RAM đã dùng (11,5 GB)")
-        case .available:     String(localized: "RAM còn trống (4,5 GB)")
-        case .percentAndCPU: String(localized: "RAM và CPU (72% · CPU 15%)")
+        case .percent:       String(localized: "Phần trăm RAM")
+        case .used:          String(localized: "RAM đã dùng")
+        case .available:     String(localized: "RAM còn trống")
+        case .percentAndCPU: String(localized: "RAM và CPU")
         case .iconOnly:      String(localized: "Chỉ biểu tượng")
-        case .dot:           String(localized: "Chấm màu theo áp lực RAM")
-        case .bar:           String(localized: "Thanh mini mức dùng RAM")
+        case .dot:           String(localized: "Chấm màu")
+        case .bar:           String(localized: "Thanh mini")
+        }
+    }
+
+    /// What the style looks like, for the picker in Cài đặt.
+    var sample: MenuBarStatus {
+        let used = ByteFormatter.number(11.5, decimals: 1), left = ByteFormatter.number(4.5, decimals: 1)
+        return switch self {
+        case .percent:       MenuBarStatus(text: "72%", glyph: .symbol(warning: false))
+        case .used:          MenuBarStatus(text: "\(used) GB", glyph: .symbol(warning: false))
+        case .available:     MenuBarStatus(text: "\(left) GB", glyph: .symbol(warning: false))
+        case .percentAndCPU: MenuBarStatus(text: "72% · CPU 15%", glyph: .symbol(warning: false))
+        case .iconOnly:      MenuBarStatus(text: nil, glyph: .symbol(warning: false))
+        case .dot:           MenuBarStatus(text: nil, glyph: .dot(.normal))
+        case .bar:           MenuBarStatus(text: nil, glyph: .bar(.normal, steps: 14))
         }
     }
 }
@@ -97,7 +111,7 @@ struct MenuBarStatus: Equatable, Sendable {
 }
 
 /// The dot and the bar, drawn in colour (a status item would tint a template
-/// image). Only the one on screen is kept.
+/// image). Only the one on screen is kept; Cài đặt draws its samples anew.
 @MainActor
 enum MenuBarGlyphImage {
     private static var last: (glyph: MenuBarGlyph, image: NSImage)?
@@ -105,6 +119,12 @@ enum MenuBarGlyphImage {
     /// nil for the symbols, which SwiftUI draws.
     static func image(for glyph: MenuBarGlyph) -> NSImage? {
         if let last, last.glyph == glyph { return last.image }
+        guard let image = draw(glyph) else { return nil }
+        last = (glyph, image)
+        return image
+    }
+
+    static func draw(_ glyph: MenuBarGlyph) -> NSImage? {
         let image: NSImage
         switch glyph {
         case .symbol:
@@ -130,7 +150,6 @@ enum MenuBarGlyphImage {
             }
         }
         image.isTemplate = false
-        last = (glyph, image)
         return image
     }
 

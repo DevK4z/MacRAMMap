@@ -23,19 +23,16 @@ struct PerformanceTab: View {
             VStack(alignment: .leading, spacing: 16) {
                 PerformanceChecksCard(viewModel: viewModel, onShowApps: onShowApps)
 
-                HStack(alignment: .top, spacing: 16) {
+                WeightedRow(weights: [1, 1.2]) {
                     CPUStatusCard(viewModel: viewModel)
                     TopCPUAppsCard(viewModel: viewModel)
                 }
-                .fixedSize(horizontal: false, vertical: true)
 
                 HistoryCard(viewModel: viewModel)
             }
-            .padding(20)
-            .frame(maxWidth: 1200)
-            .frame(maxWidth: .infinity)
+            .page()
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Theme.page)
         .onAppear { viewModel.isPerformanceTabVisible = true }
         .onDisappear { viewModel.isPerformanceTabVisible = false }
     }
@@ -55,8 +52,7 @@ private struct PerformanceChecksCard: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(
                 title: String(localized: "Kiểm tra nhanh"),
-                subtitle: String(localized: "Những thứ thường làm Mac chậm, kiểm tra trên số liệu thật"),
-                systemImage: "stethoscope"
+                subtitle: String(localized: "Những thứ thường làm Mac chậm, kiểm tra trên số liệu thật")
             ) {
                 summaryPill(problems: problems, notes: notes)
             }
@@ -79,7 +75,7 @@ private struct PerformanceChecksCard: View {
         } else if notes > 0 {
             StatusPill(text: String(localized: "Ổn, \(notes) điểm cần lưu ý"), systemImage: "info.circle.fill", color: .blue)
         } else {
-            StatusPill(text: String(localized: "Mọi thứ đều ổn"), systemImage: "checkmark.circle.fill", color: .green)
+            StatusPill(text: String(localized: "Mọi thứ đều ổn"), systemImage: "checkmark.circle.fill", color: MemoryColors.good)
         }
     }
 }
@@ -121,8 +117,7 @@ private struct CheckTile: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(check.level >= .warning ? color.opacity(0.07) : Color.primary.opacity(0.03),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(check.level >= .warning ? color.opacity(0.09) : Color.primary.opacity(0.04), in: Theme.innerShape)
     }
 
     @ViewBuilder
@@ -158,7 +153,7 @@ private struct CheckTile: View {
 extension CheckLevel {
     var color: Color {
         switch self {
-        case .good:     .green
+        case .good:     MemoryColors.good
         case .info:     .blue
         case .warning:  .orange
         case .critical: .red
@@ -177,8 +172,7 @@ private struct CPUStatusCard: View {
         let color: Color = total >= 0.85 ? .orange : (total >= 0.6 ? .yellow : MemoryColors.cpu)
 
         VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "CPU", subtitle: String(localized: "\(viewModel.activeCPUs) nhân · 100% = mọi nhân đều bận"),
-                          systemImage: "cpu", tint: MemoryColors.cpu)
+            SectionHeader(title: "CPU", subtitle: String(localized: "\(viewModel.activeCPUs) nhân · 100% = mọi nhân đều bận"))
 
             HStack(spacing: 22) {
                 RingGauge(fraction: total, color: color, lineWidth: 12) {
@@ -226,7 +220,7 @@ private struct CPUStatusCard: View {
         case .critical: (String(localized: "Rất nóng: đang giảm tốc mạnh"), .red)
         case .serious:  (String(localized: "Nóng: đang giảm tốc"), .orange)
         case .fair:     (String(localized: "Hơi ấm"), .yellow)
-        default:        (String(localized: "Nhiệt độ bình thường"), .green)
+        default:        (String(localized: "Nhiệt độ bình thường"), MemoryColors.good)
         }
         return Label(text, systemImage: "thermometer.medium")
             .font(.caption)
@@ -255,18 +249,19 @@ private struct TopCPUAppsCard: View {
         let maxPercent = max(apps.first?.cpuPercent ?? 1, 1)
 
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: String(localized: "Dùng nhiều CPU nhất"), subtitle: String(localized: "100% = một nhân chạy hết công suất"),
-                          systemImage: "flame.fill", tint: .orange)
+            SectionHeader(title: String(localized: "Dùng nhiều CPU nhất"), subtitle: String(localized: "100% = một nhân chạy hết công suất"))
 
             if viewModel.topApps.isEmpty {
                 InlineEmptyState(systemImage: "hourglass", title: String(localized: "Đang đo mức dùng CPU…"),
                                  message: String(localized: "Cần hai lần đọc danh sách tiến trình, khoảng 10 giây."))
             } else if apps.isEmpty {
                 InlineEmptyState(systemImage: "leaf.fill", title: String(localized: "Máy đang rảnh"),
-                                 message: String(localized: "Không có ứng dụng nào dùng CPU đáng kể."), tint: .green)
+                                 message: String(localized: "Không có ứng dụng nào dùng CPU đáng kể."), tint: MemoryColors.good)
             } else {
-                ForEach(apps) { app in
-                    row(app, maxPercent: maxPercent, isHog: hogs.contains(app.pid))
+                VStack(spacing: 3) {
+                    ForEach(apps) { app in
+                        row(app, maxPercent: maxPercent, isHog: hogs.contains(app.pid))
+                    }
                 }
             }
         }
@@ -274,47 +269,32 @@ private struct TopCPUAppsCard: View {
     }
 
     private func row(_ app: ProcessMemoryInfo, maxPercent: Double, isHog: Bool) -> some View {
-        let blocked = viewModel.terminationBlockReason(for: app)
-        return HStack(spacing: 10) {
-            AppIconView(process: app, size: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(verbatim: app.displayName)
-                        .font(.subheadline.weight(.medium))
+        HStack(spacing: 10) {
+            AppIconView(process: app, size: 20)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: app.displayName)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                if isHog {
+                    Text("ngốn CPU liên tục")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.attention)
                         .lineLimit(1)
-                    if isHog {
-                        Text("ngốn CPU liên tục")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.orange)
-                    }
                 }
-                GeometryReader { geo in
-                    Capsule()
-                        .fill((isHog ? Color.orange : MemoryColors.cpu).opacity(0.8))
-                        .frame(width: max(4, geo.size.width * min(1, app.cpuPercent / maxPercent)))
-                }
-                .frame(height: 5)
             }
-            Spacer(minLength: 8)
+            .frame(width: 132, alignment: .leading)
+            GeometryReader { geo in
+                UsageBar(color: MemoryColors.cpu)
+                    .frame(width: max(3, geo.size.width * min(1, app.cpuPercent / maxPercent)))
+            }
+            .frame(height: 8)
+            .accessibilityHidden(true)
             Text(verbatim: ByteFormatter.formatPercent(app.cpuPercent))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(isHog ? .orange : .secondary)
-                .frame(minWidth: 62, alignment: .trailing)
-            Group {
-                if let blocked {
-                    Image(systemName: "lock.fill")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .help(blocked)
-                } else {
-                    Button("Thoát") { viewModel.terminateProcess(app, force: false) }
-                        .controlSize(.small)
-                        .help("Thoát \(app.displayName) bình thường. Ứng dụng có thể hỏi lưu tệp trước.")
-                }
-            }
-            .frame(width: 58)
+                .font(.system(size: 13).monospacedDigit())
+                .frame(width: 62, alignment: .trailing)
+            QuitRowButton(viewModel: viewModel, app: app)
         }
-        .padding(.vertical, 2)
+        .frame(minHeight: 32)
     }
 }
 
@@ -333,9 +313,7 @@ private struct HistoryCard: View {
             HStack(alignment: .top) {
                 SectionHeader(
                     title: String(localized: "\(range.title) qua"),
-                    subtitle: String(localized: "Ghi mỗi phút, cả khi cửa sổ đóng. Không ghi khi máy ngủ hoặc MacRAMMap không chạy."),
-                    systemImage: "clock.arrow.circlepath",
-                    tint: .secondary
+                    subtitle: String(localized: "Ghi mỗi phút, cả khi cửa sổ đóng. Không ghi khi máy ngủ hoặc MacRAMMap không chạy.")
                 )
                 Spacer(minLength: 12)
                 Picker("Khung thời gian", selection: $range) {
@@ -352,13 +330,13 @@ private struct HistoryCard: View {
             verdict(summary)
 
             if summary.coverage > 0 {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 10) {
-                    stat(String(localized: "RAM dùng cao nhất"), ByteFormatter.format(summary.peakUsed))
-                    stat(String(localized: "RAM dùng trung bình"), ByteFormatter.format(summary.averageUsed))
-                    stat(String(localized: "Swap cao nhất"), ByteFormatter.format(summary.peakSwap))
-                    stat(String(localized: "Lúc thiếu RAM"), summary.pressuredTime < 60 ? String(localized: "Không có")
+                HStack(alignment: .top, spacing: 16) {
+                    figure(String(localized: "RAM dùng cao nhất"), ByteFormatter.format(summary.peakUsed))
+                    figure(String(localized: "RAM dùng trung bình"), ByteFormatter.format(summary.averageUsed))
+                    figure(String(localized: "Swap cao nhất"), ByteFormatter.format(summary.peakSwap))
+                    figure(String(localized: "Lúc thiếu RAM"), summary.pressuredTime < 60 ? String(localized: "Không có")
                          : MemoryInsightsEngine.formatDuration(summary.pressuredTime))
-                    stat(String(localized: "CPU trung bình"), summary.averageCPU.map { ByteFormatter.formatPercent($0 * 100) } ?? "—")
+                    figure(String(localized: "CPU trung bình"), summary.averageCPU.map { ByteFormatter.formatPercent($0 * 100) } ?? "—")
                 }
 
                 ramChart(bins, domain: domain)
@@ -377,7 +355,7 @@ private struct HistoryCard: View {
                 ? String(localized: "Cần khoảng 30 phút dữ liệu để đánh giá máy có đủ RAM không.")
                 : String(localized: "Đã ghi \(recorded). Cần khoảng 30 phút để đánh giá máy có đủ RAM không."))
         case .enough:
-            ("checkmark.seal.fill", .green, String(localized: "RAM đủ cho cách bạn dùng máy"),
+            ("checkmark.circle.fill", MemoryColors.good, String(localized: "RAM đủ cho cách bạn dùng máy"),
              String(localized: "Trong \(recorded) được ghi, áp lực bộ nhớ luôn Bình thường. Không cần dọn RAM hay nâng cấp."))
         case .tight:
             ("exclamationmark.circle.fill", .orange, String(localized: "RAM đôi khi không đủ"),
@@ -400,19 +378,8 @@ private struct HistoryCard: View {
         }
     }
 
-    private func stat(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Text(verbatim: value)
-                .font(.system(.callout, design: .rounded).weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private func figure(_ title: String, _ value: String) -> some View {
+        Figure(title: title, value: value)
     }
 
     private static let gib = 1_073_741_824.0

@@ -2,10 +2,10 @@
 //  MenuBarPanel.swift
 //  MacRAMMap
 //
-//  The menu bar popover: live RAM in use + pressure, a quick clean button,
-//  a search field to quit or restart any app, "Thoát ứng dụng nền", biggest
-//  apps with a Thoát button, idle-app suggestions (Thoát tất cả) and leak
-//  warnings (Khởi động lại). Works with the main window closed.
+//  The menu bar popover: the verdict and a small RAM map, a search field to
+//  quit or restart any app, the RAM idle apps would give back with one
+//  button for it, warnings if there are any, and the biggest apps. Works
+//  with the main window closed.
 //
 
 import SwiftUI
@@ -48,25 +48,32 @@ struct MenuBarPanel: View {
     @State private var query = ""
     /// The "Thoát ứng dụng nền" list while it is being confirmed.
     @State private var backgroundApps: [ProcessMemoryInfo]?
+    /// Dọn RAM was clicked once while RAM is not short.
+    @State private var isCleanArmed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 15) {
             header
             searchField
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchResults
             } else if let apps = backgroundApps {
-                section(String(localized: "Thoát ứng dụng nền?"), systemImage: "xmark.app", tint: .orange) {
+                section(String(localized: "Thoát ứng dụng nền?")) {
                     BackgroundQuitList(apps: apps, viewModel: viewModel, maxListHeight: 240) { backgroundApps = nil }
                 }
             } else {
                 overview
             }
 
-            Divider()
-            footer
+            VStack(alignment: .leading, spacing: 10) {
+                Divider()
+                cleanNote
+                footer
+            }
         }
-        .padding(16)
+        .padding(.horizontal, 18)
+        .padding(.top, 18)
+        .padding(.bottom, 12)
         .frame(width: 400)
         // Live data only flows to the panel while it is open.
         .background(WindowVisibilityReader { visible in
@@ -74,6 +81,7 @@ struct MenuBarPanel: View {
             if !visible {
                 query = ""
                 backgroundApps = nil
+                isCleanArmed = false
             }
         })
     }
@@ -94,10 +102,10 @@ struct MenuBarPanel: View {
                 .help("Xoá ô tìm kiếm")
             }
         }
-        .font(.system(size: 12))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .font(.system(size: 13))
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.isGlass ? 17 : 8, style: .continuous))
     }
 
     @ViewBuilder
@@ -109,10 +117,8 @@ struct MenuBarPanel: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } else {
-            VStack(alignment: .leading, spacing: 7) {
-                ForEach(results) { app in
-                    appRow(app, detail: app.isGroup ? String(localized: "\(app.memberCount) tiến trình") : nil, showsRestart: true)
-                }
+            section(String(localized: "Kết quả")) {
+                ForEach(results) { appRow($0) }
             }
         }
     }
@@ -129,21 +135,13 @@ struct MenuBarPanel: View {
                 Label(String(localized: "Có bản mới: MacRAMMap \(release.version)"), systemImage: "arrow.down.circle.fill")
             }
             .buttonStyle(.link)
-            .font(.caption)
-        }
-        HStack(alignment: .top, spacing: 8) {
-            QuickCleanButton(viewModel: viewModel)
-            Button {
-                Task { backgroundApps = await viewModel.freshBackgroundApps() }
-            } label: {
-                Label("Thoát ứng dụng nền", systemImage: "xmark.app")
-            }
-            .controlSize(.small)
-            .help("Thoát cùng lúc các ứng dụng đang mở mà bạn không dùng, sau khi xem danh sách")
+            .font(.system(size: 12.5))
         }
 
+        if !viewModel.quitSuggestions.isEmpty { reclaimRow }
+
         if !viewModel.leakSuspects.isEmpty {
-            section(String(localized: "RAM tăng liên tục"), systemImage: "chart.line.uptrend.xyaxis", tint: .orange) {
+            section(String(localized: "RAM tăng liên tục")) {
                 ForEach(viewModel.leakSuspects.prefix(3)) { leak in
                     leakRow(leak)
                 }
@@ -151,34 +149,47 @@ struct MenuBarPanel: View {
         }
 
         if !viewModel.cpuHogs.isEmpty {
-            section(String(localized: "Đang ngốn CPU"), systemImage: "flame.fill", tint: .orange) {
+            section(String(localized: "Đang ngốn CPU")) {
                 ForEach(viewModel.cpuHogs.prefix(3)) { hog in
                     appRow(hog.group, detail: hog.shortReason)
                 }
             }
         }
 
-        if !viewModel.quitSuggestions.isEmpty {
-            section(String(localized: "Nên tắt bớt"), systemImage: "lightbulb.fill", tint: .yellow) {
-                ForEach(viewModel.quitSuggestions) { suggestion in
-                    appRow(suggestion.group, detail: suggestion.reason)
-                }
-                QuitAllInlineButton(viewModel: viewModel)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-
-        section(String(localized: "Dùng nhiều RAM nhất"), systemImage: "square.stack.3d.up.fill", tint: .secondary) {
+        section(String(localized: "Dùng nhiều RAM nhất")) {
             if viewModel.topApps.isEmpty {
                 Text("Đang thu thập dữ liệu…")
-                    .font(.caption)
+                    .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(viewModel.topApps.prefix(6)) { app in
-                    appRow(app, detail: app.isGroup ? String(localized: "\(app.memberCount) tiến trình") : nil)
-                }
+                ForEach(viewModel.topApps.prefix(5)) { appRow($0) }
             }
         }
+    }
+
+    /// "Có thể lấy lại 2,52 GB — Dia và Preview mở nhưng không dùng [Thoát cả hai]"
+    private var reclaimRow: some View {
+        let names = viewModel.quitSuggestions.map(\.group.displayName)
+        let who: String = switch names.count {
+        case 1:  String(localized: "\(names[0]) mở nhưng không dùng")
+        case 2:  String(localized: "\(names[0]) và \(names[1]) mở nhưng không dùng")
+        default: String(localized: "\(names[0]) và \(names.count - 1) ứng dụng khác mở nhưng không dùng")
+        }
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: String(localized: "Có thể lấy lại \(ByteFormatter.format(viewModel.reclaimableByQuitting))"))
+                    .font(.system(size: 13, weight: .semibold))
+                Text(verbatim: who)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            QuitSuggestionsInlineButton(viewModel: viewModel)
+                .fixedSize()
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     // MARK: Header
@@ -186,37 +197,39 @@ struct MenuBarPanel: View {
     @ViewBuilder
     private var header: some View {
         if let snap = viewModel.liveSnapshot {
-            let fraction = snap.totalPhysicalMemory > 0
-                ? Double(snap.usedBytes) / Double(snap.totalPhysicalMemory) : 0
             let level = snap.pressureLevel == .unknown ? viewModel.livePressureLevel : snap.pressureLevel
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 14) {
-                    RingGauge(fraction: fraction, color: level.color, lineWidth: 7) {
-                        Text(verbatim: ByteFormatter.formatPercentRounded(part: snap.usedBytes, whole: snap.totalPhysicalMemory))
-                            .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
-                    }
-                    .frame(width: 62, height: 62)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Bộ nhớ đang dùng")
-                            .font(.caption)
+            let verdict = MemoryVerdict(level: level, swapUsed: snap.swapUsed)
+            let slices = MemoryComposition.slices(for: snap)
+            VStack(alignment: .leading, spacing: 15) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 7) {
+                            StatusIcon(level: level, size: 18)
+                            Text(verbatim: verdict.title)
+                                .font(.system(size: 21, weight: .bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        Text(verbatim: verdict.summary)
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
-                        Text(verbatim: "\(ByteFormatter.format(snap.usedBytes)) / \(ByteFormatter.format(snap.totalPhysicalMemory, style: .gib))")
-                            .font(.system(.title3, design: .rounded).weight(.semibold).monospacedDigit())
-                        level.pill
                     }
                     Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(verbatim: ByteFormatter.format(snap.usedBytes))
+                            .font(.system(size: 21, weight: .bold).monospacedDigit())
+                        Text(verbatim: String(localized: "trong \(ByteFormatter.format(snap.totalPhysicalMemory, style: .gib))"))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .fixedSize()
                 }
-
-                CompositionBar(slices: MemoryComposition.slices(for: snap), total: snap.totalPhysicalMemory, height: 8)
-
-                HStack(spacing: 12) {
-                    Text(verbatim: String(localized: "Bộ nhớ đệm \(ByteFormatter.format(snap.cachedFilesBytes))"))
-                    Text(verbatim: String(localized: "Đã nén \(ByteFormatter.format(snap.compressorBytes))"))
-                    Text(verbatim: "Swap \(ByteFormatter.format(snap.swapUsed))")
-                }
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+                MemoryMapView(
+                    slices: slices,
+                    layout: .make(total: snap.totalPhysicalMemory, parts: slices.map(\.bytes), rows: 2, maxCells: 96),
+                    cellHeight: 14, gap: 2, cellRadius: Theme.isGlass ? 3 : 2
+                )
+                .help(Text(verbatim: slices.map { "\($0.name): \(ByteFormatter.format($0.bytes))" }.joined(separator: "\n")))
             }
         } else {
             HStack(spacing: 8) {
@@ -229,70 +242,83 @@ struct MenuBarPanel: View {
 
     // MARK: Rows
 
-    private func appRow(_ app: ProcessMemoryInfo, detail: String?, showsRestart: Bool = false) -> some View {
-        let blocked = viewModel.terminationBlockReason(for: app)
-        return HStack(spacing: 8) {
-            AppIconView(process: app, size: 20)
+    private func appRow(_ app: ProcessMemoryInfo, detail: String? = nil) -> some View {
+        HStack(spacing: 8) {
+            AppIconView(process: app, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: app.displayName)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                 if let detail {
                     Text(verbatim: detail)
-                        .font(.caption2)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
+            .help(app.isGroup ? String(localized: "\(app.displayName): gộp \(app.memberCount) tiến trình") : app.displayName)
             Spacer(minLength: 4)
             Text(verbatim: ByteFormatter.format(app.physicalFootprint))
-                .font(.system(size: 12).monospacedDigit())
+                .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(.secondary)
-            if showsRestart {
-                restartButton(app)
-            }
-            Group {
-                if let blocked {
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .help(blocked)
-                } else {
-                    Button("Thoát") {
-                        viewModel.terminateProcess(app, force: false)
-                    }
-                    .controlSize(.small)
-                    .help("Thoát \(app.displayName) bình thường. Ứng dụng có thể hỏi lưu tệp trước.")
-                }
-            }
-            .frame(width: 52)
+            restartButton(app)
+                .frame(width: 26)
+            quitButton(app)
+                .frame(width: 58, alignment: .trailing)
         }
+        .frame(minHeight: 34)
     }
 
     @ViewBuilder
-    private func restartButton(_ app: ProcessMemoryInfo) -> some View {
-        if viewModel.restartingPIDs.contains(app.pid) {
-            ProgressView().controlSize(.mini)
-        } else if viewModel.restartBlockReason(for: app) == nil {
-            Button { viewModel.restartApp(app) } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .controlSize(.small)
-            .help("Khởi động lại \(app.displayName): thoát bình thường (có thể hỏi lưu tệp) rồi tự mở lại.")
+    private func quitButton(_ app: ProcessMemoryInfo) -> some View {
+        if let blocked = viewModel.terminationBlockReason(for: app) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity)
+                .help(blocked)
+        } else {
+            Button("Thoát") { viewModel.terminateProcess(app, force: false) }
+                .themedButtonShape()
+                .help("Thoát \(app.displayName) bình thường. Ứng dụng có thể hỏi lưu tệp trước.")
+                .accessibilityLabel(Text("Thoát \(app.displayName)"))
         }
+    }
+
+    /// As wide without the button, so the figures stay in one column.
+    private func restartButton(_ app: ProcessMemoryInfo) -> some View {
+        Group {
+            if viewModel.restartingPIDs.contains(app.pid) {
+                ProgressView().controlSize(.mini)
+            } else if viewModel.restartBlockReason(for: app) == nil {
+                Button { viewModel.restartApp(app) } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Khởi động lại \(app.displayName): thoát bình thường (có thể hỏi lưu tệp) rồi tự mở lại.")
+                .accessibilityLabel(Text("Khởi động lại \(app.displayName)"))
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: 26, height: 26)
     }
 
     private func leakRow(_ leak: LeakSuspect) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .frame(width: 20)
+                .foregroundStyle(Theme.attention)
+                .frame(width: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: leak.displayName)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                 Text(verbatim: String(localized: "\(leak.summary). Khởi động lại sẽ lấy lại phần RAM này."))
-                    .font(.caption2)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -301,21 +327,12 @@ struct MenuBarPanel: View {
         }
     }
 
-    private func section<Content: View>(
-        _ title: String,
-        systemImage: String,
-        tint: Color,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Label {
-                Text(verbatim: title)
-            } icon: {
-                Image(systemName: systemImage)
-                    .foregroundStyle(tint)
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(verbatim: title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
             content()
         }
     }
@@ -340,33 +357,69 @@ struct MenuBarPanel: View {
 
     // MARK: Footer
 
+    /// Why Dọn RAM asks for a second click, or what the last clean gave.
+    @ViewBuilder
+    private var cleanNote: some View {
+        if isCleanArmed && !viewModel.isCleaning {
+            Text("RAM đang đủ. Dọn bây giờ chủ yếu xoá bộ nhớ đệm, macOS sẽ nạp lại sau vài giây.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let result = viewModel.lastCleanResult, Date().timeIntervalSince(result.timestamp) < 600 {
+            Text(verbatim: String(localized: "Vừa dọn: RAM trống \(ByteFormatter.formatDelta(result.freeGainBytes))"))
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+
     private var footer: some View {
         HStack(spacing: 6) {
-            Button {
-                openMainWindow()
-            } label: {
-                Label("Mở MacRAMMap", systemImage: "macwindow")
+            Button("Mở MacRAMMap") { openMainWindow() }
+                .themedButtonShape()
+            Spacer(minLength: 0)
+            QuickCleanButton(viewModel: viewModel, isArmed: $isCleanArmed)
+                .themedButtonShape()
+            iconButton(viewModel.notificationsEnabled ? "bell" : "bell.slash",
+                       viewModel.notificationsEnabled ? String(localized: "Tắt thông báo") : String(localized: "Bật thông báo"),
+                       help: String(localized: "Báo khi RAM sắp hết, swap tăng nhanh, ứng dụng dùng RAM tăng mãi hoặc ngốn CPU, ổ đĩa sắp đầy")) {
+                viewModel.notificationsEnabled.toggle()
             }
-            Spacer()
-            Toggle("Thông báo", isOn: $viewModel.notificationsEnabled)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .fixedSize()
-                .help("Báo khi RAM sắp hết, swap tăng nhanh, ứng dụng dùng RAM tăng mãi hoặc ngốn CPU, ổ đĩa sắp đầy")
-            Button {
+            iconButton("gearshape", String(localized: "Cài đặt")) {
                 NSApp.activate(ignoringOtherApps: true)
                 if isFloating { Self.openSettingsFromAppMenu() } else { openSettings() }
-            } label: {
-                Image(systemName: "gearshape")
             }
-            .help("Cài đặt")
-            Button {
-                NSApp.terminate(nil)
+            Menu {
+                Button("Thoát ứng dụng nền…") {
+                    query = ""
+                    Task { backgroundApps = await viewModel.freshBackgroundApps() }
+                }
+                Divider()
+                Button("Thoát MacRAMMap") { NSApp.terminate(nil) }
             } label: {
-                Image(systemName: "power")
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
-            .help("Thoát MacRAMMap")
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Thoát ứng dụng nền, thoát MacRAMMap")
+            .accessibilityLabel(Text("Thêm"))
         }
-        .controlSize(.small)
+        .controlSize(.regular)
+    }
+
+    private func iconButton(_ symbol: String, _ title: String, help: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help.map { "\(title)\n\($0)" } ?? title)
+        .accessibilityLabel(Text(verbatim: title))
     }
 }

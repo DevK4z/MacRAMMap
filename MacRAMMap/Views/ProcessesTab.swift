@@ -3,8 +3,8 @@
 //  MacRAMMap
 //
 //  "Ứng dụng" — every app (helpers folded in) or every process, sortable,
-//  searchable from the window toolbar, with idle-app suggestions on top and
-//  a detail panel for the selected row.
+//  searchable from the window toolbar, with filters on top and a card with
+//  details and actions for the selected row.
 //
 
 import SwiftUI
@@ -12,24 +12,27 @@ import AppKit
 
 struct ProcessesTab: View {
     @Bindable var viewModel: MemoryMonitorViewModel
+    /// Little room next to the sidebar: the details take less of it.
+    @State private var isNarrow = false
 
     var body: some View {
         let filtered = viewModel.filteredProcesses
         VStack(spacing: 0) {
-            filterBar(filtered)
-            Divider()
-
-            if !viewModel.quitSuggestions.isEmpty || !viewModel.leakSuspects.isEmpty || !viewModel.cpuHogs.isEmpty {
-                insightsBanner
-                Divider()
+            filterBar
+            if viewModel.appFilter == .idle && !viewModel.quitSuggestions.isEmpty {
+                idleBar
+            }
+            if viewModel.appFilter != .notMacOS && !(viewModel.leakSuspects.isEmpty && viewModel.cpuHogs.isEmpty) {
+                warnings
             }
 
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
                 ZStack {
                     ProcessTableView(
                         processes: filtered,
                         selectedPID: $viewModel.selectedProcessPID,
                         flaggedPIDs: Set(filtered.filter(viewModel.isLeakSuspect).map(\.pid)),
+                        idlePIDs: viewModel.quitSuggestions.isEmpty ? [] : viewModel.idlePIDs,
                         blockReason: { viewModel.terminationBlockReason(for: $0) },
                         onTerminate: { proc, force in viewModel.terminateProcess(proc, force: force) },
                         restartBlockReason: { viewModel.restartBlockReason(for: $0) },
@@ -43,7 +46,8 @@ struct ProcessesTab: View {
                             if viewModel.isIgnored(row) { viewModel.unignore(row) } else { viewModel.ignore(row) }
                         },
                         limitGB: { viewModel.appLimit(for: $0) },
-                        onSetLimit: { viewModel.setAppLimit($1, for: $0) }
+                        onSetLimit: { viewModel.setAppLimit($1, for: $0) },
+                        groupsByApp: viewModel.groupByApp
                     )
                     if filtered.isEmpty {
                         emptyState
@@ -51,52 +55,31 @@ struct ProcessesTab: View {
                 }
 
                 if let selected = viewModel.selectedProcess {
-                    Divider()
-                    ProcessInspectorView(
-                        process: selected,
-                        totalPhysicalMemory: viewModel.totalPhysicalMemory,
-                        isLeakSuspect: viewModel.isLeakSuspect(selected),
-                        history: viewModel.memoryHistory(for: selected),
-                        onClose: { viewModel.selectedProcessPID = nil },
-                        terminationBlockReason: viewModel.terminationBlockReason(for: selected),
-                        onTerminate: { force in viewModel.terminateProcess(selected, force: force) },
-                        isRestarting: viewModel.restartingPIDs.contains(selected.pid),
-                        onRestart: viewModel.restartBlockReason(for: selected) == nil
-                            ? { viewModel.restartApp(selected) } : nil,
-                        children: viewModel.groupByApp ? viewModel.memberProcesses(of: selected) : [],
-                        childBlockReason: { viewModel.terminationBlockReason(for: $0) },
-                        onTerminateChild: { viewModel.terminateProcess($0, force: false) },
-                        allProcesses: viewModel.processes,
-                        limitGB: viewModel.appLimit(for: selected),
-                        onSetLimit: viewModel.ignoreKey(for: selected) == nil
-                            ? nil : { viewModel.setAppLimit($0, for: selected) }
-                    )
+                    ProcessInspectorView(viewModel: viewModel, process: selected, width: isNarrow ? 300 : 340) {
+                        viewModel.selectedProcessPID = nil
+                    }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: viewModel.selectedProcessPID)
         }
-        .searchable(text: $viewModel.processSearchText, placement: .toolbar, prompt: "Tìm ứng dụng, PID, tài khoản")
+        .onGeometryChange(for: Bool.self) { $0.size.width < 860 } action: { isNarrow = $0 }
+        .background(Theme.page)
+        .searchable(text: $viewModel.processSearchText, placement: .toolbar, prompt: "Tìm tên hoặc PID")
         .onAppear { viewModel.isProcessesTabVisible = true }
         .onDisappear { viewModel.isProcessesTabVisible = false }
     }
 
     // MARK: - Filter Bar
 
-    private func filterBar(_ filtered: [ProcessMemoryInfo]) -> some View {
-        let totalFootprint = filtered.reduce(UInt64(0)) { $0 &+ $1.physicalFootprint }
+    private var filterBar: some View {
+        let idle = viewModel.quitSuggestions.count
+        return HStack(spacing: 8) {
+            chip(.all, String(localized: "Tất cả"))
+            chip(.idle, idle > 0 ? String(localized: "Nên thoát · \(idle)") : String(localized: "Nên thoát"))
+            chip(.notMacOS, String(localized: "Ẩn của macOS"))
 
-        return HStack(spacing: 14) {
-            Picker("Hiển thị", selection: $viewModel.groupByApp) {
-                Text("Theo ứng dụng").tag(true)
-                Text("Từng tiến trình").tag(false)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .help("Theo ứng dụng: gộp một ứng dụng với mọi tiến trình phụ của nó (ví dụ trình duyệt và các tab) thành một dòng.")
-
-            Spacer()
+            Spacer(minLength: 8)
 
             if viewModel.unreadableProcessCount > 0 {
                 Label {
@@ -104,110 +87,81 @@ struct ProcessesTab: View {
                 } icon: {
                     Image(systemName: "lock.shield")
                 }
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
                 .help("macOS không cho ứng dụng thường đọc RAM của tiến trình hệ thống (root, WindowServer…), và bạn cũng không thể thoát chúng. Phần RAM đó vẫn được tính trong Tổng quan.")
             }
 
-            Text(verbatim: String(localized: "\(filtered.count) \(viewModel.groupByApp ? String(localized: "mục") : String(localized: "tiến trình")) · tổng \(ByteFormatter.format(totalFootprint))"))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .help("Tổng có thể lớn hơn RAM đã dùng một chút vì một số vùng nhớ được nhiều tiến trình dùng chung.")
+            Picker("Hiển thị", selection: $viewModel.groupByApp) {
+                Text("Theo ứng dụng").tag(true)
+                Text("Từng tiến trình").tag(false)
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            .help("Theo ứng dụng: gộp một ứng dụng với mọi tiến trình phụ của nó (ví dụ trình duyệt và các tab) thành một dòng.")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 
-    // MARK: - Insights Banner
+    private func chip(_ filter: AppFilter, _ title: String) -> some View {
+        FilterChip(title: title, isOn: viewModel.appFilter == filter) { viewModel.appFilter = filter }
+    }
 
-    private var insightsBanner: some View {
+    // MARK: - Idle Apps and Warnings
+
+    /// Over the list of idle apps: what quitting all of them gives back.
+    private var idleBar: some View {
+        HStack(spacing: 12) {
+            Text(verbatim: String(localized: "Có thể lấy lại \(ByteFormatter.format(viewModel.reclaimableByQuitting))"))
+                .font(.system(size: 13, weight: .semibold))
+            Text("Ứng dụng vẫn hỏi lưu tệp.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            QuitSuggestionsButton(viewModel: viewModel)
+        }
+        .card(padding: 12)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
+    }
+
+    private var warnings: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !viewModel.quitSuggestions.isEmpty {
-                let total = viewModel.quitSuggestions.reduce(UInt64(0)) { $0 &+ $1.group.physicalFootprint }
-                HStack {
-                    Label {
-                        Text(verbatim: String(localized: "Thoát các ứng dụng đang không dùng này sẽ giải phóng khoảng \(ByteFormatter.format(total))"))
-                            .font(.caption.weight(.semibold))
-                    } icon: {
-                        Image(systemName: "lightbulb.fill")
-                            .foregroundStyle(.yellow)
-                    }
-                    Spacer(minLength: 8)
-                    QuitAllSuggestionsButton(viewModel: viewModel)
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(viewModel.quitSuggestions) { suggestion in
-                            suggestionChip(suggestion)
-                        }
-                    }
-                    .padding(.vertical, 1)
-                }
-            }
-            ForEach(viewModel.cpuHogs.prefix(3)) { hog in
-                HStack {
-                    Label {
-                        Text(verbatim: String(localized: "\(hog.group.displayName): \(hog.summary). Máy sẽ nóng và hao pin; thoát nếu bạn không cần nó chạy."))
-                            .font(.caption)
-                    } icon: {
-                        Image(systemName: "flame.fill")
-                            .foregroundStyle(.orange)
-                    }
-                    Spacer(minLength: 8)
-                    IgnoreAppButton(viewModel: viewModel, row: hog.group)
-                }
-            }
             ForEach(viewModel.leakSuspects.prefix(3)) { leak in
-                HStack {
-                    Label {
-                        Text(verbatim: String(localized: "\(leak.displayName): \(leak.summary) và vẫn đang tăng. Có thể bị rò rỉ bộ nhớ, khởi động lại sẽ lấy lại phần RAM này."))
-                            .font(.caption)
-                    } icon: {
-                        Image(systemName: "chart.line.uptrend.xyaxis")
-                            .foregroundStyle(.orange)
-                    }
-                    Spacer(minLength: 8)
+                warning(icon: "chart.line.uptrend.xyaxis",
+                        text: String(localized: "\(leak.displayName): \(leak.summary) và vẫn đang tăng. Có thể bị rò rỉ bộ nhớ, khởi động lại sẽ lấy lại phần RAM này.")) {
                     RestartAppButton(viewModel: viewModel, pid: leak.pid)
                     if let app = viewModel.appRow(containing: leak.pid) {
                         IgnoreAppButton(viewModel: viewModel, row: app)
                     }
                 }
             }
+            ForEach(viewModel.cpuHogs.prefix(3)) { hog in
+                warning(icon: "flame.fill",
+                        text: String(localized: "\(hog.group.displayName): \(hog.summary). Máy sẽ nóng và hao pin; thoát nếu bạn không cần nó chạy.")) {
+                    IgnoreAppButton(viewModel: viewModel, row: hog.group)
+                }
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.yellow.opacity(0.06))
+        .card(padding: 12)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
     }
 
-    private func suggestionChip(_ suggestion: QuitSuggestion) -> some View {
-        let app = suggestion.group
-        return HStack(spacing: 8) {
-            AppIconView(process: app, size: 22)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: "\(app.displayName) · \(ByteFormatter.format(app.physicalFootprint))")
-                    .font(.caption.weight(.semibold))
-                Text(verbatim: suggestion.reason)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Button("Thoát") {
-                viewModel.terminateProcess(app, force: false)
-            }
-            .controlSize(.small)
-            .help("Thoát \(app.displayName) bình thường. Ứng dụng có thể hỏi lưu tệp trước.")
-            IgnoreAppButton(viewModel: viewModel, row: app)
+    private func warning<Actions: View>(icon: String, text: String, @ViewBuilder actions: () -> Actions) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(Theme.attention)
+                .frame(width: 18)
+            Text(verbatim: text)
+                .font(.system(size: 12.5))
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            actions()
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            viewModel.groupByApp = true
-            viewModel.selectedProcessPID = app.pid
-        }
-        .help("Bấm để xem chi tiết")
     }
 
     // MARK: - Empty State
@@ -216,11 +170,17 @@ struct ProcessesTab: View {
     private var emptyState: some View {
         if viewModel.processes.isEmpty {
             ProgressView("Đang đọc danh sách tiến trình…")
-        } else {
+        } else if !viewModel.processSearchText.isEmpty {
             ContentUnavailableView(
                 "Không có kết quả",
                 systemImage: "magnifyingglass",
                 description: Text(verbatim: String(localized: "Không tìm thấy “\(viewModel.processSearchText)”. Thử tên khác hoặc số PID."))
+            )
+        } else if viewModel.appFilter == .idle {
+            ContentUnavailableView(
+                "Không có ứng dụng nào nên thoát",
+                systemImage: "checkmark.circle",
+                description: Text("Khi có ứng dụng lớn chạy nền mà bạn không dùng, nó sẽ hiện ở đây.")
             )
         }
     }

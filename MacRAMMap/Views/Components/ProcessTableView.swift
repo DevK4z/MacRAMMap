@@ -4,7 +4,8 @@
 //
 //  AppKit NSTableView wrapped for SwiftUI. Handles hundreds of rows smoothly,
 //  native sorting and keyboard navigation, plus:
-//    • app icons in the name column
+//    • app icon and a note ("Nên thoát…", "Của macOS") in the name column
+//    • a bar next to the memory figure
 //    • right-click a row  → Thoát / Buộc thoát / Khởi động lại / Bỏ qua / Hiện trong Finder / Sao chép
 //    • right-click header → show or hide columns (remembered between launches)
 //
@@ -17,6 +18,8 @@ struct ProcessTableView: NSViewRepresentable {
     @Binding var selectedPID: Int32?
     /// Rows to badge as possible memory leaks.
     var flaggedPIDs: Set<Int32> = []
+    /// Processes of the apps suggested for quitting.
+    var idlePIDs: Set<Int32> = []
     /// Why a row cannot be quit (nil = can be quit).
     var blockReason: (ProcessMemoryInfo) -> String? = { _ in nil }
     /// Quit (false) or Force Quit (true) a row.
@@ -31,6 +34,8 @@ struct ProcessTableView: NSViewRepresentable {
     /// The app's own RAM limit in GB (nil = the general one applies).
     var limitGB: (ProcessMemoryInfo) -> Double? = { _ in nil }
     var onSetLimit: (ProcessMemoryInfo, Double?) -> Void = { _, _ in }
+    /// One row per app, not per process.
+    var groupsByApp = true
 
     enum ColumnID: String, CaseIterable {
         case name, footprint, cpu, compressed, resident, wired, `private`, shared, purgeable, pid, user
@@ -39,7 +44,7 @@ struct ProcessTableView: NSViewRepresentable {
             switch self {
             case .name:       String(localized: "Tên")
             case .footprint:  String(localized: "Bộ nhớ")
-            case .cpu:        "% CPU"
+            case .cpu:        "CPU"
             case .compressed: String(localized: "Đã nén")
             case .resident:   String(localized: "Thường trú")
             case .wired:      String(localized: "Cố định")
@@ -70,21 +75,27 @@ struct ProcessTableView: NSViewRepresentable {
         var defaultWidth: CGFloat {
             switch self {
             case .name:       260
-            case .footprint:  96
-            case .cpu:        72
+            case .footprint:  190
+            case .cpu:        60
             case .user:       100
-            case .pid:        64
+            case .pid:        62
             default:          92
             }
         }
 
+        /// The memory figure without its bar.
+        static let narrowBarsWidth: CGFloat = 84
+        /// Room for most app names.
+        static let roomyNameWidth: CGFloat = 200
+
         /// Columns that are empty for almost every process start hidden:
         /// SIP blocks task_for_pid (compressed/private/shared/purgeable), and
-        /// per-process wired memory is 0 outside a few drivers.
+        /// per-process wired memory is 0 outside a few drivers. So do the
+        /// ones few people read; right-click the header to show them.
         var hiddenByDefault: Bool {
             switch self {
-            case .wired, .compressed, .private, .shared, .purgeable: true
-            default: false
+            case .name, .footprint, .cpu, .pid: false
+            default: true
             }
         }
 
@@ -101,23 +112,26 @@ struct ProcessTableView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
 
         let tableView = NSTableView()
         tableView.style = .inset
-        tableView.usesAlternatingRowBackgroundColors = true
+        tableView.backgroundColor = .clear
+        tableView.gridStyleMask = .solidHorizontalGridLineMask
+        tableView.gridColor = .labelColor.withAlphaComponent(0.07)
         tableView.allowsColumnReordering = true
         tableView.allowsColumnResizing = true
         tableView.allowsMultipleSelection = false
         tableView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        tableView.rowHeight = 26
-        tableView.intercellSpacing = NSSize(width: 10, height: 2)
+        tableView.rowHeight = 44
+        tableView.intercellSpacing = NSSize(width: 10, height: 1)
 
         for colID in ColumnID.allCases {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(colID.rawValue))
             column.title = colID.title
             column.headerToolTip = colID.headerHelp
             column.width = colID.defaultWidth
-            column.minWidth = colID == .name ? 160 : 56
+            column.minWidth = colID == .name ? 130 : 56
             column.headerCell.alignment = colID.isNumeric ? .right : .left
             column.isHidden = colID.hiddenByDefault
             column.sortDescriptorPrototype = NSSortDescriptor(
@@ -131,7 +145,7 @@ struct ProcessTableView: NSViewRepresentable {
         tableView.sortDescriptors = [NSSortDescriptor(key: ColumnID.footprint.rawValue, ascending: false)]
 
         // Remember widths, order and hidden columns between launches.
-        tableView.autosaveName = "MacRAMMap.ProcessTable.v4"
+        tableView.autosaveName = "MacRAMMap.ProcessTable.v5"
         tableView.autosaveTableColumns = true
 
         tableView.delegate = context.coordinator
@@ -181,6 +195,12 @@ struct ProcessTableView: NSViewRepresentable {
         private var sortedProcesses: [ProcessMemoryInfo] = []
         private var isUpdatingSelectionProgrammatically = false
         private var flaggedPIDs: Set<Int32> = []
+        private var idlePIDs: Set<Int32> = []
+        /// The longest bar.
+        private var biggest: UInt64 = 1
+        /// Width of the memory column before it was made narrower to fit. The
+        /// default at first: the width saved last time may be the narrow one.
+        private var fullBarsWidth: CGFloat? = ColumnID.footprint.defaultWidth
         nonisolated(unsafe) var frameObserver: NSObjectProtocol?
 
         init(parent: ProcessTableView) {
@@ -191,16 +211,33 @@ struct ProcessTableView: NSViewRepresentable {
             if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
         }
 
-        /// Name column = available width − all other visible columns.
+        /// Name column = available width − all other visible columns. When that
+        /// leaves too little, the bars next to the memory figures get shorter
+        /// first, so CPU and PID stay in view.
         func fitNameColumn() {
             guard let tableView,
                   let clip = tableView.enclosingScrollView?.contentView,
                   let nameColumn = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(ColumnID.name.rawValue))
             else { return }
             let visible = tableView.tableColumns.filter { !$0.isHidden }
-            let others = visible.filter { $0 !== nameColumn }.reduce(CGFloat(0)) { $0 + $1.width }
             let spacing = tableView.intercellSpacing.width * CGFloat(visible.count)
-            let target = max(nameColumn.minWidth, clip.bounds.width - others - spacing - 2)
+            // The inset style keeps a margin on both sides of the columns.
+            let first = tableView.tableColumns.firstIndex { !$0.isHidden } ?? 0
+            let margins = 2 * tableView.rect(ofColumn: first).minX
+            var room = floor(clip.bounds.width - spacing - margins)
+            for column in visible where column !== nameColumn { room -= column.width }
+
+            if let bars = visible.first(where: { $0.identifier.rawValue == ColumnID.footprint.rawValue }) {
+                let full = max(fullBarsWidth ?? bars.width, bars.width)
+                let wanted = min(full, max(ColumnID.narrowBarsWidth, room + bars.width - ColumnID.roomyNameWidth))
+                if abs(bars.width - wanted) > 0.5 {
+                    room += bars.width - wanted
+                    bars.width = wanted
+                }
+                fullBarsWidth = wanted < full ? full : nil
+            }
+
+            let target = max(nameColumn.minWidth, room)
             if abs(nameColumn.width - target) > 0.5 {
                 nameColumn.width = target
             }
@@ -210,14 +247,19 @@ struct ProcessTableView: NSViewRepresentable {
             guard let tableView else { return }
             let newSorted = Self.sort(processes, using: tableView.sortDescriptors)
             let newFlags = parent.flaggedPIDs
+            let newIdle = parent.idlePIDs
+            let flagsChanged = newFlags != flaggedPIDs || newIdle != idlePIDs
+            let previous = sortedProcesses
+            sortedProcesses = newSorted
+            flaggedPIDs = newFlags
+            idlePIDs = newIdle
+            biggest = max(newSorted.reduce(0) { max($0, $1.physicalFootprint) }, 1)
 
-            if newSorted == sortedProcesses && newFlags == flaggedPIDs {
+            if newSorted == previous && !flagsChanged {
                 // Nothing changed (e.g. SwiftUI re-render) — skip the reload.
-            } else if newSorted.count == sortedProcesses.count
-                        && zip(newSorted, sortedProcesses).allSatisfy({ $0.pid == $1.pid }) {
+            } else if newSorted.count == previous.count
+                        && zip(newSorted, previous).allSatisfy({ $0.pid == $1.pid }) {
                 // Same rows in the same order: refresh only the visible cells.
-                sortedProcesses = newSorted
-                flaggedPIDs = newFlags
                 let visible = tableView.rows(in: tableView.visibleRect)
                 if visible.length > 0 {
                     tableView.reloadData(
@@ -226,8 +268,6 @@ struct ProcessTableView: NSViewRepresentable {
                     )
                 }
             } else {
-                sortedProcesses = newSorted
-                flaggedPIDs = newFlags
                 tableView.reloadData()
             }
 
@@ -271,6 +311,14 @@ struct ProcessTableView: NSViewRepresentable {
 
         // MARK: Cells
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let id = NSUserInterfaceItemIdentifier("Row")
+            if let reused = tableView.makeView(withIdentifier: id, owner: self) as? ProcessRowView { return reused }
+            let view = ProcessRowView()
+            view.identifier = id
+            return view
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard row < sortedProcesses.count,
                   let rawID = tableColumn?.identifier.rawValue,
@@ -279,10 +327,18 @@ struct ProcessTableView: NSViewRepresentable {
             let proc = sortedProcesses[row]
             let cellID = NSUserInterfaceItemIdentifier("Cell_\(rawID)")
             let cell = (tableView.makeView(withIdentifier: cellID, owner: self) as? NSTableCellView)
-                ?? (colID == .name ? makeNameCell(identifier: cellID) : makeTextCell(identifier: cellID, isNumeric: colID.isNumeric))
+                ?? makeCell(colID, identifier: cellID)
 
             configure(cell: cell, for: proc, column: colID)
             return cell
+        }
+
+        private func makeCell(_ column: ColumnID, identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
+            switch column {
+            case .name:      makeNameCell(identifier: identifier)
+            case .footprint: MemoryBarCell(identifier: identifier)
+            default:         makeTextCell(identifier: identifier, isNumeric: column.isNumeric)
+            }
         }
 
         private func makeTextCell(identifier: NSUserInterfaceItemIdentifier, isNumeric: Bool) -> NSTableCellView {
@@ -304,29 +360,18 @@ struct ProcessTableView: NSViewRepresentable {
         }
 
         private func makeNameCell(identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
-            let cell = NSTableCellView()
+            let cell = NameCell()
             cell.identifier = identifier
-            let imageView = NSImageView()
-            imageView.translatesAutoresizingMaskIntoConstraints = false
-            imageView.imageScaling = .scaleProportionallyUpOrDown
-            let textField = NSTextField(labelWithString: "")
-            textField.translatesAutoresizingMaskIntoConstraints = false
-            textField.lineBreakMode = .byTruncatingTail
-            textField.font = .systemFont(ofSize: 12.5, weight: .medium)
-            cell.addSubview(imageView)
-            cell.addSubview(textField)
-            cell.imageView = imageView
-            cell.textField = textField
-            NSLayoutConstraint.activate([
-                imageView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-                imageView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                imageView.widthAnchor.constraint(equalToConstant: 18),
-                imageView.heightAnchor.constraint(equalToConstant: 18),
-                textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 7),
-                textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
-                textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            ])
             return cell
+        }
+
+        /// The line under a name: what to do about the app, or what it is.
+        private func note(for proc: ProcessMemoryInfo) -> (text: String, isWarning: Bool) {
+            if flaggedPIDs.contains(proc.pid) { return (String(localized: "RAM tăng liên tục"), true) }
+            if idlePIDs.contains(proc.pid) { return (String(localized: "Nên thoát: mở nhưng không dùng"), true) }
+            if proc.isMacOSComponent { return (String(localized: "Của macOS"), false) }
+            if !parent.groupsByApp, let app = proc.appName, app != proc.name { return (app, false) }
+            return (String(localized: "\(proc.memberCount) tiến trình"), false)
         }
 
         private func configure(cell: NSTableCellView, for proc: ProcessMemoryInfo, column: ColumnID) {
@@ -345,20 +390,19 @@ struct ProcessTableView: NSViewRepresentable {
                     cell.imageView?.imageScaling = .scaleNone
                     cell.imageView?.contentTintColor = .tertiaryLabelColor
                 }
-                var title = proc.isGroup ? "\(proc.displayName) (\(proc.memberCount))" : proc.name
                 var tip = proc.isGroup ? String(localized: "\(proc.displayName): gộp \(proc.memberCount) tiến trình") : proc.name
                 if flaggedPIDs.contains(proc.pid) {
-                    title = "⚠︎ " + title
                     tip += String(localized: "\nRAM tăng liên tục, có thể bị rò rỉ bộ nhớ.")
-                    textField.textColor = .systemOrange
                 }
-                textField.stringValue = title
+                textField.stringValue = proc.displayName
+                let note = note(for: proc)
+                (cell as? NameCell)?.note.stringValue = note.text
+                (cell as? NameCell)?.note.textColor = note.isWarning ? NameCell.attention : .secondaryLabelColor
                 cell.toolTip = tip
 
             case .footprint:
                 textField.stringValue = ByteFormatter.format(proc.physicalFootprint)
-                textField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-                textField.textColor = proc.physicalFootprint >= 1 << 30 ? .systemOrange : .labelColor
+                (cell as? MemoryBarCell)?.bar.fraction = Double(proc.physicalFootprint) / Double(biggest)
                 cell.toolTip = ByteFormatter.tooltip(proc.physicalFootprint)
 
             case .cpu:
@@ -439,6 +483,7 @@ struct ProcessTableView: NSViewRepresentable {
                 column.isHidden = colID.hiddenByDefault
                 column.width = colID.defaultWidth
             }
+            fullBarsWidth = nil
             fitNameColumn()
         }
 
@@ -604,6 +649,120 @@ struct ProcessTableView: NSViewRepresentable {
                 }
                 return asc ? result : !result
             }
+        }
+    }
+}
+
+// MARK: - Row and Cells
+
+/// Selected rows get a quiet blue. The system's accent blue would swallow
+/// the memory bars.
+private final class ProcessRowView: NSTableRowView {
+    private static let selection = MemoryColors.nsColor(light: 0xD6E4F8, dark: 0x2B3B50)
+
+    override var isEmphasized: Bool {
+        get { false }
+        set {}
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        Self.selection.setFill()
+        let radius: CGFloat = Theme.isGlass ? 10 : 6
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: radius, yRadius: radius).fill()
+    }
+}
+
+/// Icon, name, and a note under the name.
+private final class NameCell: NSTableCellView {
+    static let attention = MemoryColors.nsColor(light: 0x96600A, dark: 0xF0C06A)
+    let note = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        let icon = NSImageView()
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        let name = NSTextField(labelWithString: "")
+        name.font = .systemFont(ofSize: 13, weight: .medium)
+        note.font = .systemFont(ofSize: 11.5)
+        for view in [icon, name, note] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        for label in [name, note] {
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+                label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            ])
+        }
+        imageView = icon
+        textField = name
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 24),
+            icon.heightAnchor.constraint(equalToConstant: 24),
+            name.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 1),
+            note.topAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// The memory figure with a bar showing it next to the biggest row's.
+private final class MemoryBarCell: NSTableCellView {
+    let bar = BarView()
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        let value = NSTextField(labelWithString: "")
+        value.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        value.alignment = .right
+        for view in [bar, value] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        textField = value
+        NSLayoutConstraint.activate([
+            value.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            value.centerYAnchor.constraint(equalTo: centerYAnchor),
+            value.widthAnchor.constraint(equalToConstant: 62),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            bar.trailingAnchor.constraint(equalTo: value.leadingAnchor, constant: -8),
+            bar.centerYAnchor.constraint(equalTo: centerYAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 6),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// In a narrow column only the figure fits; a bar of a few points would
+    /// look like a dot.
+    override func layout() {
+        super.layout()
+        bar.isHidden = bounds.width < 110
+    }
+
+    final class BarView: NSView {
+        private static let color = MemoryColors.nsColor(light: 0x2A74D8, dark: 0x3987E5)
+        var fraction = 0.0 {
+            didSet { if abs(fraction - oldValue) > 0.002 { needsDisplay = true } }
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            // Rounded where the value ends, square where the bar starts.
+            let width = max(2, bounds.width * CGFloat(min(max(fraction, 0), 1)))
+            let radius = min(3, width / 2)
+            NSBezierPath(rect: bounds).setClip()
+            Self.color.setFill()
+            NSBezierPath(roundedRect: NSRect(x: -radius * 2, y: 0, width: width + radius * 2, height: bounds.height),
+                         xRadius: radius, yRadius: radius).fill()
         }
     }
 }

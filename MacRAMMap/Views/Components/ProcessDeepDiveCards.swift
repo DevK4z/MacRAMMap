@@ -2,99 +2,26 @@
 //  ProcessDeepDiveCards.swift
 //  MacRAMMap
 //
-//  The inspector's cards for developers: the full command line, the process
-//  tree, listening ports, and the button for the VM map. Read when a process
-//  is selected, off the main thread, and dropped with the panel.
+//  The inspector's sections for developers: the process tree, the full
+//  command line, listening ports, the VM map sheet; and the picker for an
+//  app's own RAM limit.
 //
 
 import SwiftUI
 import AppKit
 
-struct ProcessDeepDiveCards: View {
+// MARK: - Tree
+
+struct ProcessTreeSection: View {
     let process: ProcessMemoryInfo
+    let details: ProcessDetails
     /// Every process, for the names and sizes in the tree.
     let allProcesses: [ProcessMemoryInfo]
 
-    @State private var details: ProcessDetails?
-    @State private var didCopy = false
-    @State private var showsVMMap = false
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let details {
-                commandCard(details)
-                treeCard(details)
-                portsCard(details)
-            }
-            Button {
-                showsVMMap = true
-            } label: {
-                Label("Bản đồ vùng nhớ (VM Map)…", systemImage: "square.grid.3x3.square")
-                    .frame(maxWidth: .infinity)
-            }
-            .help("Bộ nhớ ảo của tiến trình chia theo mục đích: MALLOC, STACK, IOSURFACE, thư viện…")
-        }
-        .task(id: process.pid) {
-            details = nil
-            didCopy = false
-            let pid = process.pid, members = process.memberPIDs
-            let read = await Task.detached(priority: .userInitiated) { ProcessDetails.read(pid: pid, members: members) }.value
-            if !Task.isCancelled { details = read }
-        }
-        .sheet(isPresented: $showsVMMap) {
-            VMMapSheet(process: process) { showsVMMap = false }
-        }
-    }
-
-    private func title(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    // MARK: - Command Line
-
-    private func commandCard(_ details: ProcessDetails) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                title(String(localized: "Lệnh khởi chạy"))
-                Spacer()
-                if let command = details.commandLine {
-                    Button(didCopy ? String(localized: "Đã sao chép") : String(localized: "Sao chép")) {
-                        NSPasteboard.general.clearContents()
-                        didCopy = NSPasteboard.general.setString(command, forType: .string)
-                    }
-                    .controlSize(.small)
-                }
-            }
-            if let command = details.commandLine {
-                // Some apps have kilobytes of arguments; Sao chép gives them all.
-                Text(verbatim: command.count > 1_500 ? command.prefix(1_500) + "…" : command)
-                    .font(.system(size: 11, design: .monospaced))
-                    .lineLimit(8)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                note(String(localized: "macOS không cho đọc lệnh của tiến trình này."))
-            }
-        }
-        .card(padding: 14)
-    }
-
-    // MARK: - Tree
-
-    private func treeCard(_ details: ProcessDetails) -> some View {
         let tree = ProcessTree.rows(for: process, ancestors: details.ancestors, processes: allProcesses)
-        return VStack(alignment: .leading, spacing: 5) {
-            title(String(localized: "Cây tiến trình"))
-                .padding(.bottom, 2)
+        VStack(alignment: .leading, spacing: 6) {
+            InspectorHeading(text: String(localized: "Cây tiến trình"))
             ForEach(tree.rows) { row in
                 HStack(spacing: 5) {
                     if row.depth > 0 {
@@ -108,7 +35,7 @@ struct ProcessDeepDiveCards: View {
                         .truncationMode(.middle)
                         .layoutPriority(1)
                     Text(verbatim: String(row.pid))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     if let footprint = row.footprint {
                         Text(verbatim: ByteFormatter.format(footprint))
@@ -116,26 +43,66 @@ struct ProcessDeepDiveCards: View {
                             .fixedSize()
                     }
                 }
-                .font(.caption.monospacedDigit())
+                .font(.system(size: 12).monospacedDigit())
                 .padding(.leading, CGFloat(min(row.depth, 8)) * 9)
                 .help(Text(verbatim: "\(row.name) · PID \(row.pid)"))
             }
             if tree.hidden > 0 {
-                note(String(localized: "và \(tree.hidden) tiến trình khác"))
+                InspectorNote(text: String(localized: "và \(tree.hidden) tiến trình khác"))
             }
         }
-        .card(padding: 14)
     }
+}
 
-    // MARK: - Ports
+// MARK: - Command Line
 
-    private func portsCard(_ details: ProcessDetails) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            title(String(localized: "Cổng mạng đang lắng nghe"))
-                .padding(.bottom, 2)
+struct ProcessCommandSection: View {
+    let details: ProcessDetails
+    @State private var didCopy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                InspectorHeading(text: String(localized: "Lệnh khởi chạy"))
+                Spacer()
+                if let command = details.commandLine {
+                    Button(didCopy ? String(localized: "Đã sao chép") : String(localized: "Sao chép")) {
+                        NSPasteboard.general.clearContents()
+                        didCopy = NSPasteboard.general.setString(command, forType: .string)
+                    }
+                    .controlSize(.small)
+                    .themedButtonShape()
+                }
+            }
+            if let command = details.commandLine {
+                // Some apps have kilobytes of arguments; Sao chép gives them all.
+                Text(verbatim: command.count > 1_500 ? command.prefix(1_500) + "…" : command)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .lineLimit(8)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.inset, in: Theme.innerShape)
+            } else {
+                InspectorNote(text: String(localized: "macOS không cho đọc lệnh của tiến trình này."))
+            }
+        }
+        .onChange(of: details.commandLine) { didCopy = false }
+    }
+}
+
+// MARK: - Ports
+
+struct ProcessPortsSection: View {
+    let process: ProcessMemoryInfo
+    let details: ProcessDetails
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            InspectorHeading(text: String(localized: "Cổng mạng đang lắng nghe"))
             if let ports = details.ports {
                 if ports.isEmpty {
-                    note(String(localized: "Không có cổng nào."))
+                    InspectorNote(text: String(localized: "Không có cổng nào."))
                 }
                 ForEach(ports.prefix(20)) { port in
                     HStack(spacing: 6) {
@@ -149,22 +116,21 @@ struct ProcessDeepDiveCards: View {
                             .textSelection(.enabled)
                         Spacer(minLength: 4)
                         if process.isGroup {
-                            Text(verbatim: "PID \(port.pid)").foregroundStyle(.tertiary)
+                            Text(verbatim: "PID \(port.pid)").foregroundStyle(.secondary)
                         }
                     }
-                    .font(.caption.monospacedDigit())
+                    .font(.system(size: 12).monospacedDigit())
                     .help(port.isLocalOnly
                           ? String(localized: "Chỉ nhận kết nối từ chính máy này.")
                           : String(localized: "Máy khác trong mạng có thể kết nối tới cổng này (nếu tường lửa cho phép)."))
                 }
                 if ports.count > 20 {
-                    note(String(localized: "và \(ports.count - 20) cổng khác"))
+                    InspectorNote(text: String(localized: "và \(ports.count - 20) cổng khác"))
                 }
             } else {
-                note(String(localized: "macOS không cho đọc cổng mạng của tiến trình này."))
+                InspectorNote(text: String(localized: "macOS không cho đọc cổng mạng của tiến trình này."))
             }
         }
-        .card(padding: 14)
     }
 }
 
@@ -297,25 +263,22 @@ struct VMMapSheet: View {
 
 // MARK: - RAM Limit
 
-/// "Báo khi dùng quá…": the app's own RAM limit.
-struct AppLimitMenu: View {
+/// The app's own RAM limit: "Theo ngưỡng chung", "512 MB", "2 GB"…
+struct AppLimitPicker: View {
     /// nil = the general limit applies.
     let limitGB: Double?
     let onChange: (Double?) -> Void
 
     var body: some View {
-        Menu {
-            Picker("Ngưỡng RAM riêng", selection: Binding(get: { limitGB }, set: { onChange($0) })) {
-                Text("Theo ngưỡng chung").tag(Double?.none)
-                ForEach(choices, id: \.self) { gb in
-                    Text(verbatim: AppLimits.title(gb: gb)).tag(Double?.some(gb))
-                }
+        Picker("Ngưỡng RAM riêng", selection: Binding(get: { limitGB }, set: { onChange($0) })) {
+            Text("Theo ngưỡng chung").tag(Double?.none)
+            ForEach(choices, id: \.self) { gb in
+                Text(verbatim: AppLimits.title(gb: gb)).tag(Double?.some(gb))
             }
-            .pickerStyle(.inline)
-        } label: {
-            Label(limitGB.map { String(localized: "Báo khi dùng quá \(AppLimits.title(gb: $0))") }
-                  ?? String(localized: "Đặt ngưỡng RAM riêng…"), systemImage: "bell.badge")
         }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .fixedSize()
         .help("Gửi thông báo khi ứng dụng này dùng nhiều RAM hơn ngưỡng, thay cho ngưỡng chung trong Cài đặt.")
     }
 

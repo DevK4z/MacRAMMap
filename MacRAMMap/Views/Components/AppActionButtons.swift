@@ -2,14 +2,39 @@
 //  AppActionButtons.swift
 //  MacRAMMap
 //
-//  Buttons shared by the Overview, the Apps screen and the menu bar panel:
-//    • Khởi động lại — for the app a leaking process belongs to
-//    • Thoát tất cả  — for the idle-app suggestions, confirmed first
-//    • Bỏ qua        — put an app on the ignore list
-//    • Dọn RAM nhanh — the menu bar panel's clean button
+//  Buttons shared by the screens and the menu bar panel:
+//    • Thoát              — at the end of an app's row
+//    • Khởi động lại      — for the app a leaking process belongs to
+//    • Thoát N ứng dụng   — for the idle-app suggestions, confirmed first
+//    • Bỏ qua             — put an app on the ignore list
+//    • Dọn RAM            — the menu bar panel's clean button
 //
 
 import SwiftUI
+
+/// "Thoát" at the end of an app's row, or a lock saying why it cannot be quit.
+struct QuitRowButton: View {
+    let viewModel: MemoryMonitorViewModel
+    let app: ProcessMemoryInfo
+
+    var body: some View {
+        Group {
+            if let reason = viewModel.terminationBlockReason(for: app) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .help(reason)
+                    .accessibilityLabel(Text(verbatim: reason))
+            } else {
+                Button("Thoát") { viewModel.terminateProcess(app, force: false) }
+                    .buttonStyle(RowButtonStyle())
+                    .help("Thoát \(app.displayName) bình thường. Ứng dụng có thể hỏi lưu tệp trước khi đóng.")
+                    .accessibilityLabel(Text("Thoát \(app.displayName)"))
+            }
+        }
+        .frame(minWidth: 48, alignment: .trailing)
+    }
+}
 
 /// "Khởi động lại" for the app a process belongs to (a leak is often found
 /// in one of its helpers). Shows nothing when that app cannot be restarted,
@@ -33,28 +58,35 @@ struct RestartAppButton: View {
     }
 }
 
-/// "Thoát tất cả" for the idle-app suggestions, with a confirmation that
-/// names them. Hidden with fewer than two suggestions (each row has its own
-/// Thoát button).
-struct QuitAllSuggestionsButton: View {
+/// "Thoát N ứng dụng" for the idle-app suggestions. With two or more it asks
+/// first and names them; a single one is quit like from its own row.
+struct QuitSuggestionsButton: View {
     let viewModel: MemoryMonitorViewModel
     @State private var confirming = false
 
     var body: some View {
         let apps = viewModel.quitSuggestions.map(\.group)
-        if apps.count >= 2 {
-            Button("Thoát tất cả") { confirming = true }
-                .controlSize(.small)
-                .help("Thoát cả \(apps.count) ứng dụng đang không dùng")
-                .confirmationDialog("Thoát \(apps.count) ứng dụng?", isPresented: $confirming) {
-                    Button("Thoát \(apps.count) ứng dụng") {
-                        viewModel.quitApps(viewModel.quitSuggestions.map(\.group))
-                    }
-                    Button("Huỷ", role: .cancel) {}
-                } message: {
-                    Text(verbatim: Self.message(for: apps))
-                }
+        Button(Self.title(for: apps)) {
+            if apps.count >= 2 { confirming = true } else { viewModel.quitApps(apps) }
         }
+        .buttonStyle(.borderedProminent)
+        .themedButtonShape()
+        .controlSize(.large)
+        .disabled(apps.isEmpty)
+        .help(Self.message(for: apps))
+        .confirmationDialog("Thoát \(apps.count) ứng dụng?", isPresented: $confirming) {
+            Button("Thoát \(apps.count) ứng dụng") {
+                viewModel.quitApps(viewModel.quitSuggestions.map(\.group))
+            }
+            Button("Huỷ", role: .cancel) {}
+        } message: {
+            Text(verbatim: Self.message(for: apps))
+        }
+    }
+
+    static func title(for apps: [ProcessMemoryInfo]) -> String {
+        guard apps.count == 1, let app = apps.first else { return String(localized: "Thoát \(apps.count) ứng dụng") }
+        return String(localized: "Thoát \(app.displayName)")
     }
 
     static func message(for apps: [ProcessMemoryInfo]) -> String {
@@ -64,30 +96,40 @@ struct QuitAllSuggestionsButton: View {
     }
 }
 
-/// The menu bar panel's "Thoát tất cả": a dialog would close the panel, so
-/// the first click arms the button and a second click within 4 s quits.
-struct QuitAllInlineButton: View {
+/// The same in the menu bar panel: a dialog would close the panel, so with
+/// two or more apps the first click arms the button and a second click
+/// within 4 s quits.
+struct QuitSuggestionsInlineButton: View {
     let viewModel: MemoryMonitorViewModel
     @State private var armed = false
 
     var body: some View {
         let apps = viewModel.quitSuggestions.map(\.group)
-        if apps.count >= 2 {
-            Button(armed ? String(localized: "Bấm lần nữa để thoát \(apps.count) ứng dụng") : String(localized: "Thoát tất cả")) {
-                if armed {
+        Button(title(apps.count)) {
+            if armed || apps.count < 2 {
+                armed = false
+                viewModel.quitApps(apps)
+            } else {
+                armed = true
+                Task {
+                    try? await Task.sleep(for: .seconds(4))
                     armed = false
-                    viewModel.quitApps(apps)
-                } else {
-                    armed = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(4))
-                        armed = false
-                    }
                 }
             }
-            .controlSize(.small)
-            .tint(armed ? .red : nil)
-            .help(QuitAllSuggestionsButton.message(for: apps))
+        }
+        .buttonStyle(.borderedProminent)
+        .themedButtonShape()
+        .controlSize(.large)
+        .tint(armed ? .red : nil)
+        .help(QuitSuggestionsButton.message(for: apps))
+    }
+
+    private func title(_ count: Int) -> String {
+        if armed { return String(localized: "Bấm lần nữa để thoát") }
+        return switch count {
+        case 1:  String(localized: "Thoát")
+        case 2:  String(localized: "Thoát cả hai")
+        default: String(localized: "Thoát \(count) ứng dụng")
         }
     }
 }
@@ -115,68 +157,40 @@ struct IgnoreAppButton: View {
     }
 }
 
-/// "Dọn RAM nhanh" for the menu bar panel. The main window's confirmation
-/// alert is not available there (the window may be closed), so while RAM
-/// is not short the first click explains and arms the button instead.
+/// "Dọn RAM" for the menu bar panel. The main window's confirmation alert is
+/// not available there (the window may be closed), so while RAM is not short
+/// the first click arms the button and `isArmed` lets the panel explain why.
 struct QuickCleanButton: View {
     let viewModel: MemoryMonitorViewModel
-    @State private var armed = false
+    @Binding var isArmed: Bool
     @State private var disarmTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                if viewModel.isCleaning {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Đang dọn RAM…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Button {
-                        clicked()
-                    } label: {
-                        Label(armed ? String(localized: "Bấm lần nữa để dọn") : String(localized: "Dọn RAM nhanh"), systemImage: "sparkles")
-                    }
-                    .controlSize(.small)
-                    .tint(armed ? .orange : .accentColor)
-                    .help(MemoryCleanAction.cleanAll.title)
-                    if let result = recentResult {
-                        Text(verbatim: String(localized: "Lần trước: RAM trống \(ByteFormatter.formatDelta(result.freeGainBytes))"))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+        Button(action: clicked) {
+            if viewModel.isCleaning {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Đang dọn…")
                 }
-                Spacer(minLength: 0)
-            }
-            if armed && !viewModel.isCleaning {
-                Text("RAM đang đủ. Dọn bây giờ chủ yếu xoá bộ nhớ đệm, macOS sẽ nạp lại sau vài giây.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(isArmed ? String(localized: "Bấm lần nữa để dọn") : String(localized: "Dọn RAM"))
             }
         }
-    }
-
-    /// The last clean, if it was within the last 10 minutes.
-    private var recentResult: MemoryCleanResult? {
-        guard let result = viewModel.lastCleanResult,
-              Date().timeIntervalSince(result.timestamp) < 600 else { return nil }
-        return result
+        .disabled(viewModel.isCleaning)
+        .help(MemoryCleanAction.cleanAll.title)
     }
 
     private func clicked() {
         disarmTask?.cancel()
-        if armed {
-            armed = false
+        if isArmed {
+            isArmed = false
             viewModel.cleanMemory(.cleanAll)
         } else if viewModel.cleanNeedsConfirmation {
-            armed = true
+            isArmed = true
             disarmTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled else { return }
-                armed = false
+                isArmed = false
             }
         } else {
             // RAM is short: no need to ask.

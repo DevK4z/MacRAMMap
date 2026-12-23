@@ -159,7 +159,7 @@ enum MemoryPressureLevel: Int, Sendable, Codable, CaseIterable {
     var color: Color {
         switch self {
         case .unknown:  .gray
-        case .normal:   .green
+        case .normal:   MemoryColors.good
         case .warning:  .orange
         case .critical: .red
         }
@@ -167,7 +167,7 @@ enum MemoryPressureLevel: Int, Sendable, Codable, CaseIterable {
 
     var systemImage: String {
         switch self {
-        case .unknown:  "questionmark.circle"
+        case .unknown:  "questionmark.circle.fill"
         case .normal:   "checkmark.circle.fill"
         case .warning:  "exclamationmark.triangle.fill"
         case .critical: "xmark.octagon.fill"

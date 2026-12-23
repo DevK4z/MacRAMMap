@@ -3,11 +3,10 @@
 //  MacRAMMap
 //
 //  "Tổng quan" — the landing screen. Answers, in order:
-//    1. How much RAM is in use and is that a problem?        (hero card)
-//    2. What should I do about it?                           (suggestions)
-//    3. Who is using it?                                     (top apps)
-//    4. The numbers                                          (stat cards)
-//    5. Technical breakdown for power users                  (collapsible)
+//    1. Is there enough RAM, and where is it?     (verdict and RAM map)
+//    2. What can I get back, and from whom?       (idle apps, biggest apps)
+//    3. How was the last day?                     (24-hour chart, figures)
+//    4. Technical breakdown for power users       (collapsible)
 //
 //  Uses the background monitor's live snapshot (refreshed every 5 s), so the
 //  page stays current even in manual refresh mode.
@@ -20,298 +19,276 @@ struct OverviewTab: View {
     let viewModel: MemoryMonitorViewModel
     var onShowApps: () -> Void = {}
 
-    // Each card is its own view reading only its own data. A new snapshot
-    // every 5 s then redraws the hero and the stats, not the app lists
+    // Each part is its own view reading only its own data. A new snapshot
+    // every 5 s then redraws the map and the figures, not the app lists
     // (which change every 30 s) or the collapsed technical section.
     var body: some View {
         ScrollView {
             if viewModel.hasSnapshot {
-                VStack(alignment: .leading, spacing: 16) {
-                    OverviewHeroCard(viewModel: viewModel)
-
-                    // Side by side with equal heights (the window's minimum
-                    // width always leaves room for two columns).
-                    HStack(alignment: .top, spacing: 16) {
-                        OverviewSuggestionsCard(viewModel: viewModel)
-                        OverviewTopAppsCard(viewModel: viewModel, onShowApps: onShowApps)
+                VStack(alignment: .leading, spacing: 24) {
+                    OverviewMemorySection(viewModel: viewModel)
+                    OverviewAppCards(viewModel: viewModel, onShowApps: onShowApps)
+                    HStack(alignment: .top, spacing: 32) {
+                        HistoryStrip(viewModel: viewModel)
+                        OverviewFigures(viewModel: viewModel)
+                            .frame(width: 230)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    OverviewStatsGrid(viewModel: viewModel)
-                    GPUMemoryCard(viewModel: viewModel)
                     OverviewTechnicalCard(viewModel: viewModel)
                 }
-                .padding(20)
-                .frame(maxWidth: 1200)
-                .frame(maxWidth: .infinity)
+                .page()
             } else {
                 ProgressView("Đang đọc dữ liệu bộ nhớ…")
                     .frame(maxWidth: .infinity, minHeight: 420)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Theme.page)
     }
-
 }
 
-// MARK: - Hero
+// MARK: - Verdict and Map
 
-private struct OverviewHeroCard: View {
+private struct OverviewMemorySection: View {
     let viewModel: MemoryMonitorViewModel
 
     var body: some View {
         if let s = viewModel.liveSnapshot ?? viewModel.snapshot {
-            heroCard(s)
-        }
-    }
+            let level = s.pressureLevel == .unknown ? viewModel.livePressureLevel : s.pressureLevel
+            let verdict = MemoryVerdict(level: level, swapUsed: s.swapUsed)
 
-    private func heroCard(_ s: SystemMemorySnapshot) -> some View {
-        let fraction = s.totalPhysicalMemory > 0 ? Double(s.usedBytes) / Double(s.totalPhysicalMemory) : 0
-        let level = s.pressureLevel == .unknown ? viewModel.livePressureLevel : s.pressureLevel
-        let slices = MemoryComposition.slices(for: s)
-
-        return HStack(alignment: .center, spacing: 28) {
-            RingGauge(fraction: fraction, color: level.color, lineWidth: 16) {
-                VStack(spacing: 0) {
-                    Text(verbatim: ByteFormatter.formatPercentRounded(part: s.usedBytes, whole: s.totalPhysicalMemory))
-                        .font(.system(size: 38, weight: .bold, design: .rounded).monospacedDigit())
-                    Text("đang dùng")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 156, height: 156)
-            .help("Bộ nhớ đã dùng = Ứng dụng + Cố định + Đã nén, giống Activity Monitor. Bộ nhớ đệm không được tính vì macOS tự giải phóng khi cần.")
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("Bộ nhớ đang dùng")
-                        .font(.title3.weight(.semibold))
-                    level.pill
-                        .help("Áp lực bộ nhớ do macOS đánh giá. Đây là chỉ số chính xác nhất cho biết máy có thiếu RAM hay không.")
-                    Spacer()
-                }
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: ByteFormatter.format(s.usedBytes))
-                        .font(.system(size: 30, weight: .semibold, design: .rounded).monospacedDigit())
-                    Text(verbatim: "/ \(ByteFormatter.format(s.totalPhysicalMemory, style: .gib))")
-                        .font(.title3.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-
-                Text(verbatim: level.explanation)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                CompositionBar(slices: slices, total: s.totalPhysicalMemory)
-                    .padding(.top, 4)
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10, alignment: .leading)],
-                          alignment: .leading, spacing: 6) {
-                    ForEach(slices) { slice in
-                        legendItem(slice, total: s.totalPhysicalMemory)
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .bottom, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 11) {
+                            StatusIcon(level: level, size: 27)
+                            Text(verbatim: verdict.title)
+                                .font(.system(size: 32, weight: .bold))
+                                .tracking(-0.3)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        Text(verbatim: verdict.detail)
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .help("Áp lực bộ nhớ do macOS đánh giá. Đây là chỉ số chính xác nhất cho biết máy có thiếu RAM hay không.")
+                    Spacer(minLength: 0)
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(verbatim: ByteFormatter.format(s.usedBytes))
+                            .font(.system(size: 32, weight: .bold).monospacedDigit())
+                            .tracking(-0.3)
+                        Text(verbatim: String(localized: "trong \(ByteFormatter.format(s.totalPhysicalMemory, style: .gib))"))
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .fixedSize()
+                    .help("Bộ nhớ đã dùng = Ứng dụng + Cố định + Đã nén, giống Activity Monitor. Bộ nhớ đệm không được tính vì macOS tự giải phóng khi cần.")
                 }
+
+                MemoryMapSection(slices: MemoryComposition.slices(for: s), total: s.totalPhysicalMemory)
             }
         }
-        .card(padding: 22)
     }
-
-    private func legendItem(_ slice: MemorySlice, total: UInt64) -> some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(slice.color)
-                .frame(width: 10, height: 10)
-            Text(verbatim: slice.name)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(verbatim: ByteFormatter.format(slice.bytes))
-                .font(.caption.weight(.semibold).monospacedDigit())
-        }
-        .help("\(slice.detail) (\(ByteFormatter.formatPercent(part: slice.bytes, whole: total)) RAM)")
-    }
-
 }
 
-// MARK: - Suggestions
+// MARK: - App Cards
 
-private struct OverviewSuggestionsCard: View {
+/// What can be got back next to who uses the most. With nothing to suggest,
+/// the first shrinks to one line so it does not take half the width to say so.
+private struct OverviewAppCards: View {
+    let viewModel: MemoryMonitorViewModel
+    let onShowApps: () -> Void
+
+    var body: some View {
+        if viewModel.quitSuggestions.isEmpty && viewModel.leakSuspects.isEmpty && viewModel.cpuHogs.isEmpty {
+            VStack(spacing: 16) {
+                nothingToQuit
+                OverviewTopAppsCard(viewModel: viewModel, onShowApps: onShowApps)
+            }
+        } else {
+            WeightedRow(weights: [1, 1.35]) {
+                OverviewAdviceCard(viewModel: viewModel)
+                OverviewTopAppsCard(viewModel: viewModel, onShowApps: onShowApps)
+            }
+        }
+    }
+
+    private var nothingToQuit: some View {
+        let isWatching = viewModel.topApps.isEmpty
+        return HStack(spacing: 10) {
+            Image(systemName: isWatching ? "hourglass" : "checkmark.circle")
+                .foregroundStyle(isWatching ? AnyShapeStyle(.secondary) : AnyShapeStyle(MemoryColors.good))
+            Text(verbatim: isWatching ? String(localized: "Đang theo dõi các ứng dụng…")
+                 : String(localized: "Không có ứng dụng nào cần thoát lúc này"))
+                .fontWeight(.semibold)
+                .layoutPriority(1)
+            Text(verbatim: isWatching ? String(localized: "Gợi ý sẽ xuất hiện sau khoảng một phút.")
+                 : String(localized: "Khi có ứng dụng lớn chạy nền mà bạn không dùng, nó sẽ hiện ở đây."))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .font(.system(size: 13))
+        .card(padding: 14)
+    }
+}
+
+/// Idle apps with one button for all of them, then apps that need a look:
+/// RAM that keeps growing, CPU kept busy.
+private struct OverviewAdviceCard: View {
     let viewModel: MemoryMonitorViewModel
 
-    var body: some View { suggestionsCard }
-
-    private var suggestionsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: String(localized: "Gợi ý cho bạn"), systemImage: "lightbulb.fill", tint: .yellow)
-
-            if viewModel.topApps.isEmpty {
-                CenteredEmptyState(
-                    systemImage: "hourglass",
-                    title: String(localized: "Đang theo dõi các ứng dụng…"),
-                    message: String(localized: "Gợi ý sẽ xuất hiện sau khoảng một phút, khi MacRAMMap đã đo được mức dùng CPU và RAM.")
-                )
-            } else if viewModel.quitSuggestions.isEmpty && viewModel.leakSuspects.isEmpty && viewModel.cpuHogs.isEmpty {
-                CenteredEmptyState(
-                    systemImage: "checkmark.seal.fill",
-                    title: String(localized: "Không có ứng dụng nào cần tắt lúc này"),
-                    message: String(localized: "MacRAMMap sẽ gợi ý khi có ứng dụng lớn chạy nền lâu không dùng, ứng dụng dùng RAM tăng mãi không giảm, hoặc ứng dụng ngốn CPU liên tục."),
-                    tint: .green
-                )
+    var body: some View {
+        let idle = viewModel.quitSuggestions
+        VStack(alignment: .leading, spacing: 13) {
+            if idle.isEmpty {
+                SectionHeader(title: String(localized: "Cần để ý"))
             } else {
-                ForEach(viewModel.cpuHogs.prefix(2)) { hog in
-                    AppRow(
-                        app: hog.group,
-                        detail: String(localized: "Ngốn \(hog.shortReason)"),
-                        blockReason: viewModel.terminationBlockReason(for: hog.group),
-                        onQuit: { viewModel.terminateProcess(hog.group, force: false) }
-                    )
+                SectionHeader(title: String(localized: "Có thể lấy lại \(ByteFormatter.format(viewModel.reclaimableByQuitting))"),
+                              subtitle: String(localized: "\(idle.count) ứng dụng đang mở nhưng bạn không dùng."))
+                ForEach(idle) { suggestion in
+                    row(suggestion.group, note: suggestion.reason) {
+                        Text(verbatim: ByteFormatter.format(suggestion.group.physicalFootprint))
+                            .monospacedDigit()
+                    }
+                    .contextMenu { menu(for: suggestion.group) }
                 }
+            }
 
-                ForEach(viewModel.leakSuspects.prefix(3)) { leak in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "chart.line.uptrend.xyaxis")
-                            .foregroundStyle(.orange)
-                            .frame(width: 26)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: leak.displayName)
-                                .font(.subheadline.weight(.medium))
-                            Text(verbatim: String(localized: "\(leak.summary). Có thể bị rò rỉ bộ nhớ; khởi động lại sẽ lấy lại phần RAM này."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 8)
+            ForEach(viewModel.leakSuspects.prefix(3)) { leak in
+                if let app = viewModel.appRow(containing: leak.pid) {
+                    row(app, note: String(localized: "\(leak.summary), có thể bị rò rỉ bộ nhớ."), isWarning: true) {
                         RestartAppButton(viewModel: viewModel, pid: leak.pid)
                     }
+                    .contextMenu { menu(for: app) }
                 }
-
-                ForEach(viewModel.quitSuggestions) { suggestion in
-                    AppRow(
-                        app: suggestion.group,
-                        detail: suggestion.reason,
-                        blockReason: viewModel.terminationBlockReason(for: suggestion.group),
-                        onQuit: { viewModel.terminateProcess(suggestion.group, force: false) }
-                    )
+            }
+            ForEach(viewModel.cpuHogs.prefix(2)) { hog in
+                row(hog.group, note: String(localized: "Ngốn \(hog.shortReason)"), isWarning: true) {
+                    QuitRowButton(viewModel: viewModel, app: hog.group)
                 }
+                .contextMenu { menu(for: hog.group) }
+            }
 
-                if !viewModel.quitSuggestions.isEmpty {
-                    let total = viewModel.quitSuggestions.reduce(UInt64(0)) { $0 &+ $1.group.physicalFootprint }
-                    HStack {
-                        Text(verbatim: String(localized: "Thoát các ứng dụng trên sẽ giải phóng khoảng \(ByteFormatter.format(total))."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 8)
-                        QuitAllSuggestionsButton(viewModel: viewModel)
-                    }
+            if !idle.isEmpty {
+                Spacer(minLength: 0)
+                HStack(spacing: 10) {
+                    QuitSuggestionsButton(viewModel: viewModel)
+                    Text("Ứng dụng vẫn hỏi lưu tệp.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                 }
             }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
         .card(fillHeight: true)
     }
 
-}
+    private func row<Trailing: View>(_ app: ProcessMemoryInfo, note: String, isWarning: Bool = false,
+                                     @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 11) {
+            AppIconView(process: app, size: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: app.displayName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(verbatim: note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(isWarning ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(.secondary))
+                    .lineLimit(isWarning ? 2 : 1)
+            }
+            Spacer(minLength: 4)
+            trailing()
+                .font(.system(size: 13))
+        }
+        .contentShape(Rectangle())
+    }
 
-// MARK: - Top Apps
+    @ViewBuilder
+    private func menu(for app: ProcessMemoryInfo) -> some View {
+        Button("Xem chi tiết") { viewModel.showMainWindow(screen: .apps, selecting: app.pid) }
+        if viewModel.terminationBlockReason(for: app) == nil {
+            Button("Thoát “\(app.displayName)”") { viewModel.terminateProcess(app, force: false) }
+        }
+        if viewModel.ignoreKey(for: app) != nil {
+            Button("Bỏ qua trong gợi ý") { viewModel.ignore(app) }
+        }
+    }
+}
 
 private struct OverviewTopAppsCard: View {
     let viewModel: MemoryMonitorViewModel
     let onShowApps: () -> Void
 
-    var body: some View { topAppsCard() }
+    var body: some View {
+        let apps = Array(viewModel.topApps.prefix(5))
+        let biggest = Double(max(apps.first?.physicalFootprint ?? 1, 1))
 
-    private func topAppsCard() -> some View {
-        let apps = Array(viewModel.topApps.prefix(6))
-        let maxBytes = apps.first?.physicalFootprint ?? 1
-
-        return VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: String(localized: "Dùng nhiều RAM nhất"), systemImage: "square.stack.3d.up.fill", tint: .blue) {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: String(localized: "Dùng nhiều RAM nhất")) {
                 Button("Xem tất cả") { onShowApps() }
                     .buttonStyle(.link)
-                    .font(.caption)
+                    .font(.system(size: 13))
             }
 
             if apps.isEmpty {
                 InlineEmptyState(systemImage: "hourglass", title: String(localized: "Đang thu thập dữ liệu tiến trình…"))
             } else {
-                ForEach(apps) { app in
-                    AppRow(
-                        app: app,
-                        detail: app.isGroup ? String(localized: "\(app.memberCount) tiến trình") : nil,
-                        barFraction: Double(app.physicalFootprint) / Double(max(maxBytes, 1)),
-                        blockReason: viewModel.terminationBlockReason(for: app),
-                        onQuit: { viewModel.terminateProcess(app, force: false) }
-                    )
+                VStack(spacing: 3) {
+                    ForEach(apps) { app in
+                        row(app, fraction: Double(app.physicalFootprint) / biggest)
+                    }
                 }
             }
         }
         .card(fillHeight: true)
     }
 
+    private func row(_ app: ProcessMemoryInfo, fraction: Double) -> some View {
+        HStack(spacing: 10) {
+            AppIconView(process: app, size: 20)
+            Text(verbatim: app.displayName)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .frame(width: 132, alignment: .leading)
+            GeometryReader { geo in
+                UsageBar(color: MemoryColors.appMemory)
+                    .frame(width: max(3, geo.size.width * fraction))
+            }
+            .frame(height: 8)
+            .accessibilityHidden(true)
+            Text(verbatim: ByteFormatter.format(app.physicalFootprint))
+                .font(.system(size: 13).monospacedDigit())
+                .frame(width: 64, alignment: .trailing)
+            QuitRowButton(viewModel: viewModel, app: app)
+        }
+        .frame(minHeight: 32)
+        .help(app.isGroup ? String(localized: "\(app.displayName): gộp \(app.memberCount) tiến trình") : app.displayName)
+    }
 }
 
-// MARK: - Stats
+// MARK: - Figures
 
-private struct OverviewStatsGrid: View {
+private struct OverviewFigures: View {
     let viewModel: MemoryMonitorViewModel
 
     var body: some View {
         if let s = viewModel.liveSnapshot ?? viewModel.snapshot {
-            statsGrid(s)
+            Grid(horizontalSpacing: 20, verticalSpacing: 14) {
+                GridRow {
+                    Figure(title: "Swap", value: ByteFormatter.format(s.swapUsed),
+                           help: String(localized: "Dữ liệu bị chuyển từ RAM ra ổ đĩa. Swap tăng nhanh nghĩa là máy đang thiếu RAM."))
+                    Figure(title: "CPU", value: viewModel.liveCPULoad.map { "\(Int(($0.total * 100).rounded()))%" } ?? "…",
+                           help: String(localized: "Phần công suất CPU cả máy đang dùng, đo giữa hai lần cập nhật"))
+                }
+                GridRow {
+                    Figure(title: String(localized: "GPU đang dùng"),
+                           value: viewModel.gpuMemory.map { ByteFormatter.format($0.inUseBytes) } ?? "—",
+                           help: String(localized: "GPU dùng chung RAM với CPU: phần này đã nằm trong RAM đang dùng, không cộng thêm"))
+                    Figure(title: String(localized: "Tỉ lệ nén"),
+                           value: s.compressionRatio > 0 ? "\(ByteFormatter.number(s.compressionRatio, decimals: 1))×" : "—",
+                           help: String(localized: "Khi RAM bắt đầu chật, macOS nén dữ liệu ít dùng lại thay vì ghi ra ổ đĩa."))
+                }
+            }
         }
     }
-
-    private func statsGrid(_ s: SystemMemorySnapshot) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-            StatCard(
-                title: String(localized: "Bộ nhớ ứng dụng"),
-                value: ByteFormatter.format(s.appMemoryBytes),
-                caption: "\(ByteFormatter.formatPercent(part: s.appMemoryBytes, whole: s.totalPhysicalMemory)) RAM",
-                color: MemoryColors.appMemory,
-                help: String(localized: "RAM mà các ứng dụng đang mở cấp phát. Thoát ứng dụng là cách duy nhất để giảm phần này.")
-            )
-            StatCard(
-                title: String(localized: "Bộ nhớ đệm tệp"),
-                value: ByteFormatter.format(s.cachedFilesBytes),
-                caption: String(localized: "macOS tự giải phóng khi cần"),
-                color: MemoryColors.fileCache,
-                help: String(localized: "Tệp vừa dùng được giữ trong RAM để mở lại nhanh hơn. Phần này không làm máy chậm.")
-            )
-            StatCard(
-                title: String(localized: "Cố định (wired)"),
-                value: ByteFormatter.format(s.wiredBytes),
-                caption: String(localized: "Nhân hệ thống và driver"),
-                color: MemoryColors.wired,
-                help: String(localized: "Bộ nhớ hệ thống bắt buộc phải nằm trong RAM, không thể nén hay giải phóng.")
-            )
-            StatCard(
-                title: String(localized: "Đã nén"),
-                value: ByteFormatter.format(s.compressorBytes),
-                caption: s.compressionRatio > 0
-                    ? String(localized: "Gốc \(ByteFormatter.format(s.totalUncompressedInCompressor)) · nén \(ByteFormatter.number(s.compressionRatio, decimals: 1))×")
-                    : String(localized: "Không có dữ liệu nén"),
-                color: MemoryColors.compressed,
-                help: String(localized: "Khi RAM bắt đầu chật, macOS nén dữ liệu ít dùng lại thay vì ghi ra ổ đĩa.")
-            )
-            StatCard(
-                title: "Swap",
-                value: ByteFormatter.format(s.swapUsed),
-                caption: s.swapTotal > 0 ? String(localized: "Trên ổ đĩa · tổng \(ByteFormatter.format(s.swapTotal))") : String(localized: "Chưa dùng"),
-                color: MemoryColors.swap,
-                help: String(localized: "Dữ liệu bị chuyển từ RAM ra ổ đĩa. Swap tăng nhanh nghĩa là máy đang thiếu RAM.")
-            )
-            StatCard(
-                title: String(localized: "Trống"),
-                value: ByteFormatter.format(s.freeBytes),
-                caption: String(localized: "Khả dụng: \(ByteFormatter.format(s.reclaimableBytes)) (gồm bộ nhớ đệm)"),
-                color: MemoryColors.free,
-                help: String(localized: "RAM chưa dùng tới. Trống ít là bình thường trên Mac: macOS dùng RAM rảnh làm bộ nhớ đệm. Khả dụng = Trống + bộ nhớ đệm macOS bỏ được ngay, tức phần ứng dụng nhận được mà không phải nén hay swap.")
-            )
-        }
-    }
-
 }
 
 // MARK: - Technical
@@ -338,9 +315,7 @@ private struct OverviewTechnicalCard: View {
         } label: {
             SectionHeader(
                 title: String(localized: "Chi tiết kỹ thuật"),
-                subtitle: String(localized: "Bộ nhớ theo mục đích dùng và theo trạng thái trang của nhân XNU"),
-                systemImage: "cpu",
-                tint: .secondary
+                subtitle: String(localized: "Bộ nhớ theo mục đích dùng và theo trạng thái trang của nhân XNU")
             )
             .contentShape(Rectangle())
             .onTapGesture { withAnimation { showTechnical.toggle() } }
@@ -399,97 +374,16 @@ private struct OverviewTechnicalCard: View {
     }
 }
 
-// MARK: - App Row
+// MARK: - Usage Bar
 
-/// One app in a list: icon, name, optional detail and usage bar, size, Quit.
-struct AppRow: View {
-    let app: ProcessMemoryInfo
-    var detail: String? = nil
-    var barFraction: Double? = nil
-    var blockReason: String? = nil
-    var onQuit: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            AppIconView(process: app, size: 26)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(verbatim: app.displayName)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    if let detail {
-                        Text(verbatim: detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                if let barFraction {
-                    GeometryReader { geo in
-                        Capsule()
-                            .fill(MemoryColors.appMemory.opacity(0.75))
-                            .frame(width: max(4, geo.size.width * barFraction))
-                    }
-                    .frame(height: 5)
-                }
-            }
-            Spacer(minLength: 8)
-            Text(verbatim: ByteFormatter.format(app.physicalFootprint))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 70, alignment: .trailing)
-            Group {
-                if let blockReason {
-                    Image(systemName: "lock.fill")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .help(blockReason)
-                } else {
-                    Button("Thoát", action: onQuit)
-                        .controlSize(.small)
-                        .help("Thoát \(app.displayName) bình thường. Ứng dụng có thể hỏi lưu tệp trước khi đóng.")
-                }
-            }
-            .frame(width: 58)
-        }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
-    }
-}
-
-// MARK: - Stat Card
-
-struct StatCard: View {
-    let title: String
-    let value: String
-    let caption: String
+/// A bar growing from the left edge: square where it starts, round where the
+/// value ends.
+struct UsageBar: View {
     let color: Color
-    var help: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                Text(verbatim: title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if !help.isEmpty {
-                    Image(systemName: "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            Text(verbatim: value)
-                .font(.system(.title2, design: .rounded).weight(.semibold).monospacedDigit())
-            Text(verbatim: caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .card(padding: 14)
-        .help(help)
+        UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4, style: .continuous)
+            .fill(color)
     }
 }
 

@@ -24,7 +24,7 @@ struct BackgroundQuitList: View {
         VStack(alignment: .leading, spacing: 10) {
             if apps.isEmpty {
                 InlineEmptyState(systemImage: "checkmark.circle", title: String(localized: "Không có ứng dụng nền nào để thoát."),
-                                 message: String(localized: "Chỉ còn ứng dụng đang dùng và các ứng dụng trong Danh sách bỏ qua."), tint: .green)
+                                 message: String(localized: "Chỉ còn ứng dụng đang dùng và các ứng dụng trong Danh sách bỏ qua."), tint: MemoryColors.good)
                 HStack {
                     Spacer()
                     Button("Đóng", action: onDone).keyboardShortcut(.cancelAction)

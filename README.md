@@ -15,7 +15,7 @@
 
 **Gợi ý & cảnh báo**
 - Phát hiện ứng dụng có RAM tăng liên tục (nghi rò rỉ) và ứng dụng ngốn CPU.
-- Gợi ý thoát ứng dụng không dùng, nút **Thoát tất cả**, **Khởi động lại** ứng dụng.
+- Gợi ý thoát ứng dụng không dùng, nút **Thoát N ứng dụng**, **Khởi động lại** ứng dụng.
 - Thông báo có nút Khởi động lại / Thoát; báo khi một ứng dụng dùng quá ngưỡng RAM: ngưỡng chung hoặc **ngưỡng riêng cho từng ứng dụng** (chuột phải vào ứng dụng, hoặc trong Cài đặt).
 - **Thoát ứng dụng nền**: xem danh sách ứng dụng đang mở mà bạn không dùng, rồi thoát tất cả trong một lần bấm.
 - **Danh sách bỏ qua**: ứng dụng trong danh sách không bị gợi ý thoát hay cảnh báo.

@@ -2,10 +2,11 @@
 //  SettingsView.swift
 //  MacRAMMap
 //
-//  Cài đặt (⌘,): open at login, what the menu bar shows and whether the
-//  Dock icon stays, the global shortcut, which notifications to send, RAM
-//  limits for all or single apps, the apps to leave alone, when an app
-//  counts as hogging the CPU, the 7-day history and updates.
+//  Cài đặt (⌘,), in four tabs:
+//    • Chung      — open at login, Dock icon, language, shortcut, updates
+//    • Thanh menu — what the menu bar shows, picked from samples
+//    • Thông báo  — which ones to send, RAM limits for all or single apps
+//    • Nâng cao   — apps to leave alone, CPU threshold, the 7-day history
 //
 
 import SwiftUI
@@ -32,6 +33,19 @@ struct SettingsView: View {
     private var cpuHogThreshold = MemoryInsightsEngine.defaultCPUHogThreshold
 
     var body: some View {
+        TabView {
+            generalTab.tabItem { Label("Chung", systemImage: "gearshape") }
+            menuBarTab.tabItem { Label("Thanh menu", systemImage: "menubar.rectangle") }
+            alertsTab.tabItem { Label("Thông báo", systemImage: "bell") }
+            advancedTab.tabItem { Label("Nâng cao", systemImage: "slider.horizontal.3") }
+        }
+        .frame(width: 620, height: 600)
+        .onAppear { loginStatus = SMAppService.mainApp.status }
+    }
+
+    // MARK: - Chung
+
+    private var generalTab: some View {
         Form {
             Section {
                 Toggle("Mở MacRAMMap khi đăng nhập", isOn: Binding(
@@ -55,6 +69,8 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+                Toggle("Ẩn khỏi Dock khi đóng cửa sổ chính", isOn: $viewModel.hidesDockIconWhenClosed)
+                    .help("Mở lại cửa sổ bằng biểu tượng trên thanh menu.")
                 Picker("Ngôn ngữ", selection: $language) {
                     ForEach(AppLanguage.allCases) { option in
                         Text(verbatim: option.nativeName).tag(option)
@@ -71,24 +87,6 @@ struct SettingsView: View {
                             .controlSize(.small)
                     }
                 }
-            } header: {
-                Text("Chung")
-            } footer: {
-                Text("Để biểu tượng trên thanh menu, lịch sử và thông báo luôn hoạt động.")
-            }
-
-            Section {
-                Picker("Hiện cạnh biểu tượng", selection: $viewModel.menuBarStyle) {
-                    ForEach(MenuBarStyle.allCases) { style in
-                        Text(verbatim: style.title).tag(style)
-                    }
-                }
-                Toggle("Hiện thêm swap đang dùng", isOn: $viewModel.menuBarShowsSwap)
-                Toggle("Ẩn khỏi Dock khi đóng cửa sổ chính", isOn: $viewModel.hidesDockIconWhenClosed)
-            } header: {
-                Text("Thanh menu")
-            } footer: {
-                Text("CPU là mức dùng của cả máy, mọi nhân gộp lại (0–100%). Biểu tượng đổi thành dấu cảnh báo khi RAM thiếu; chấm và thanh mini đổi từ xanh sang cam rồi đỏ. Khi ẩn khỏi Dock, mở lại cửa sổ bằng biểu tượng trên thanh menu.")
             }
 
             Section {
@@ -110,40 +108,104 @@ struct SettingsView: View {
             } header: {
                 Text("Phím tắt")
             } footer: {
-                Text("Dùng được trong mọi ứng dụng. MacRAMMap chỉ nhận đúng tổ hợp này, không đọc các phím khác.")
+                footnote("Dùng được trong mọi ứng dụng. MacRAMMap chỉ nhận đúng tổ hợp này, không đọc các phím khác.")
             }
 
+            updateSection
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Thanh menu
+
+    private var menuBarTab: some View {
+        Form {
+            Section {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(MenuBarStyle.allCases) { styleCard($0) }
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            } header: {
+                Text("Kiểu hiển thị")
+            } footer: {
+                footnote("Biểu tượng đổi thành dấu cảnh báo khi RAM thiếu; chấm và thanh mini đổi từ xanh sang cam rồi đỏ. CPU là mức dùng của cả máy, mọi nhân gộp lại (0–100%).")
+            }
+            Section {
+                Toggle("Hiện thêm swap đang dùng", isOn: $viewModel.menuBarShowsSwap)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func styleCard(_ style: MenuBarStyle) -> some View {
+        let isOn = viewModel.menuBarStyle == style
+        let sample = style.sample
+        let shape = Theme.innerShape
+        return Button { viewModel.menuBarStyle = style } label: {
+            HStack(spacing: 9) {
+                Image(systemName: isOn ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                Text(verbatim: style.title)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    if let image = MenuBarGlyphImage.draw(sample.glyph) {
+                        Image(nsImage: image)
+                    } else {
+                        Image(systemName: "memorychip")
+                    }
+                    if let text = sample.text { Text(verbatim: text).monospacedDigit() }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 50)
+            .background(Color.primary.opacity(0.04), in: shape)
+            .overlay(shape.strokeBorder(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.hairline), lineWidth: isOn ? 2 : 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    // MARK: - Thông báo
+
+    private var alertsTab: some View {
+        Form {
             Section {
                 Toggle("Bật thông báo", isOn: $viewModel.notificationsEnabled)
-                Group {
-                    Toggle(AlertKind.pressure.title, isOn: $notifyPressure)
-                    Toggle(AlertKind.swap.title, isOn: $notifySwap)
-                    Toggle(AlertKind.leak.title, isOn: $notifyLeak)
-                    Toggle(AlertKind.cpu.title, isOn: $notifyCPU)
-                    Toggle(AlertKind.disk.title, isOn: $notifyDisk)
-                    Picker("Báo khi một ứng dụng dùng quá", selection: $appLimitGB) {
-                        Text("Không báo").tag(0.0)
-                        Text("1 GB").tag(1.0)
-                        Text("2 GB").tag(2.0)
-                        Text("4 GB").tag(4.0)
-                        Text("8 GB").tag(8.0)
-                    }
-                }
-                .disabled(!viewModel.notificationsEnabled)
-            } header: {
-                Text("Thông báo")
-            } footer: {
-                Text("Thông báo về một ứng dụng có nút Khởi động lại và Thoát; bấm vào thông báo để xem ứng dụng đó. Không báo ngốn CPU hay vượt ngưỡng cho ứng dụng bạn đang dùng.")
             }
 
             Section {
-                if viewModel.appLimits.isEmpty {
-                    Text("Chưa có ứng dụng nào.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(viewModel.appLimits) { limit in
-                        appLimitRow(limit)
-                    }
+                Toggle(AlertKind.pressure.title, isOn: $notifyPressure)
+                Toggle(AlertKind.swap.title, isOn: $notifySwap)
+                Toggle(AlertKind.leak.title, isOn: $notifyLeak)
+                Toggle(AlertKind.cpu.title, isOn: $notifyCPU)
+                Toggle(AlertKind.disk.title, isOn: $notifyDisk)
+            } header: {
+                Text("Báo khi")
+            } footer: {
+                footnote("Thông báo về một ứng dụng có nút Khởi động lại và Thoát; bấm vào thông báo để xem ứng dụng đó. Không báo ngốn CPU hay vượt ngưỡng cho ứng dụng bạn đang dùng.")
+            }
+            .disabled(!viewModel.notificationsEnabled)
+
+            Section {
+                Picker("Mọi ứng dụng", selection: $appLimitGB) {
+                    Text("Không báo").tag(0.0)
+                    Text("1 GB").tag(1.0)
+                    Text("2 GB").tag(2.0)
+                    Text("4 GB").tag(4.0)
+                    Text("8 GB").tag(8.0)
+                }
+                ForEach(viewModel.appLimits) { limit in
+                    appLimitRow(limit)
                 }
                 Button("Thêm ứng dụng…") {
                     for url in pickApps(title: String(localized: "Chọn ứng dụng để đặt ngưỡng RAM"), prompt: String(localized: "Thêm")) {
@@ -151,12 +213,19 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("Ngưỡng RAM riêng")
+                Text("Báo khi dùng quá")
             } footer: {
-                Text("Thay cho ngưỡng chung với từng ứng dụng, kể cả khi ngưỡng chung đang tắt. Đặt nhanh bằng menu chuột phải ở màn hình Ứng dụng.")
+                footnote("Ngưỡng riêng của một ứng dụng thay cho ngưỡng chung, kể cả khi ngưỡng chung đang tắt.")
             }
             .disabled(!viewModel.notificationsEnabled)
+        }
+        .formStyle(.grouped)
+    }
 
+    // MARK: - Nâng cao
+
+    private var advancedTab: some View {
+        Form {
             Section {
                 if viewModel.ignoredApps.isEmpty {
                     Text("Chưa có ứng dụng nào.")
@@ -174,7 +243,7 @@ struct SettingsView: View {
             } header: {
                 Text("Danh sách bỏ qua")
             } footer: {
-                Text("Không gợi ý thoát, không báo RAM tăng liên tục, ngốn CPU hay vượt ngưỡng cho các ứng dụng này. Thêm nhanh bằng nút con mắt gạch chéo ở màn hình Ứng dụng.")
+                footnote("Ứng dụng trong danh sách không bị gợi ý thoát hay cảnh báo.")
             }
 
             Section {
@@ -185,30 +254,37 @@ struct SettingsView: View {
                     Text("200% (hai nhân)").tag(200.0)
                 }
             } header: {
-                Text("Ứng dụng ngốn CPU")
+                Text("Ngốn CPU")
             } footer: {
-                Text(verbatim: String(localized: "100% là một nhân chạy hết công suất (máy có \(viewModel.activeCPUs) nhân, tối đa \(viewModel.activeCPUs * 100)%). Phải vượt ngưỡng liên tục khoảng 2 phút."))
+                footnote("100% là một nhân chạy hết công suất (máy có \(viewModel.activeCPUs) nhân, tối đa \(viewModel.activeCPUs * 100)%). Phải vượt ngưỡng liên tục khoảng 2 phút.")
             }
 
             Section {
-                Button("Xoá lịch sử…", role: .destructive) { confirmClearHistory = true }
+                HStack {
+                    Text("Giữ 7 ngày gần nhất, khoảng 240 KB")
+                    Spacer()
+                    Button("Xoá lịch sử…", role: .destructive) { confirmClearHistory = true }
+                }
             } header: {
                 Text("Lịch sử")
-            } footer: {
-                Text("Ghi mỗi phút vào thư mục Application Support, giữ 7 ngày gần nhất (khoảng 240 KB).")
             }
-
-            updateSection
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 760)
-        .onAppear { loginStatus = SMAppService.mainApp.status }
         .confirmationDialog("Xoá lịch sử 7 ngày?", isPresented: $confirmClearHistory) {
             Button("Xoá", role: .destructive) { viewModel.clearHistory() }
             Button("Huỷ", role: .cancel) {}
         } message: {
             Text("Biểu đồ và đánh giá ở màn hình Hiệu năng sẽ bắt đầu lại từ đầu.")
         }
+    }
+
+    /// Explains a section, under it, from the left edge.
+    private func footnote(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Updates
@@ -233,7 +309,7 @@ struct SettingsView: View {
         } header: {
             Text("Cập nhật")
         } footer: {
-            Text("Hỏi GitHub về bản phát hành mới nhất, nhiều nhất 24 giờ một lần. Không gửi dữ liệu nào về máy của bạn và không tự cài.")
+            footnote("Hỏi GitHub về bản phát hành mới nhất, nhiều nhất 24 giờ một lần. Không gửi dữ liệu nào về máy của bạn và không tự cài.")
         }
     }
 
@@ -262,8 +338,7 @@ struct SettingsView: View {
         HStack(spacing: 8) {
             appIdentity(name: limit.name, app: IgnoredApp(key: limit.key, name: limit.name))
             Spacer()
-            AppLimitMenu(limitGB: limit.gb) { viewModel.setAppLimit($0, key: limit.key, name: limit.name) }
-                .fixedSize()
+            AppLimitPicker(limitGB: limit.gb) { viewModel.setAppLimit($0, key: limit.key, name: limit.name) }
             Button {
                 viewModel.setAppLimit(nil, key: limit.key, name: limit.name)
             } label: {

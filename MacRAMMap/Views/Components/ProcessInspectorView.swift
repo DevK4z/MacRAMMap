@@ -2,11 +2,11 @@
 //  ProcessInspectorView.swift
 //  MacRAMMap
 //
-//  Right-hand panel for the selected app or process: what it uses, how big
-//  that is relative to total RAM, how that changed over the last hour, the
-//  processes inside an app (each with its own Thoát), its command line,
-//  process tree and ports (ProcessDeepDiveCards), and the actions
-//  (Thoát / Buộc thoát / Khởi động lại / Hiện trong Finder).
+//  The card for the selected app or process. What can be done comes first
+//  (Thoát, Khởi động lại, and a menu for the rest), then three tabs:
+//    • Tổng quan  — RAM over the last hour, CPU, the app's own RAM limit
+//    • Tiến trình — the processes inside an app, and the process tree
+//    • Nâng cao   — memory figures, command line, ports, VM map
 //
 
 import SwiftUI
@@ -14,201 +14,257 @@ import Charts
 import AppKit
 
 struct ProcessInspectorView: View {
+    let viewModel: MemoryMonitorViewModel
     let process: ProcessMemoryInfo
-    let totalPhysicalMemory: UInt64
-    var isLeakSuspect: Bool = false
-    /// Memory over the last ~75 minutes, newest last (current value included).
-    var history: [FootprintPoint] = []
+    var width: CGFloat = 340
     let onClose: () -> Void
-    /// Non-nil when this process must not be quit (shown as the reason).
-    var terminationBlockReason: String? = nil
-    var onTerminate: ((_ force: Bool) -> Void)? = nil
-    /// The app is being restarted (waiting for it to quit and open again).
-    var isRestarting = false
-    /// nil when this row cannot be restarted (not an app, or protected).
-    var onRestart: (() -> Void)? = nil
-    /// The processes inside an app row, biggest first (empty for a single
-    /// process, or while listing every process).
-    var children: [ProcessMemoryInfo] = []
-    var childBlockReason: (ProcessMemoryInfo) -> String? = { _ in nil }
-    /// nil hides the per-process Thoát buttons.
-    var onTerminateChild: ((ProcessMemoryInfo) -> Void)? = nil
-    /// Every process, for the process tree.
-    var allProcesses: [ProcessMemoryInfo] = []
-    /// The app's own RAM limit in GB (nil = the general one applies).
-    var limitGB: Double? = nil
-    /// nil when the row has no stable identity to remember a limit for.
-    var onSetLimit: ((Double?) -> Void)? = nil
 
+    enum Tab: Hashable { case summary, processes, advanced }
+
+    @State private var tab = Tab.summary
     @State private var pendingForceQuit: Bool?
     @State private var confirmRestart = false
     @State private var showAllChildren = false
     @State private var pendingChild: ProcessMemoryInfo?
+    /// Command line, ancestors and ports: read once a tab needs them.
+    @State private var details: ProcessDetails?
+    @State private var showsVMMap = false
 
     /// Rows shown before "Hiện tất cả".
     private let childPreviewCount = 8
 
-    private struct Slice: Identifiable {
-        let id: String
-        let name: String
-        let bytes: UInt64
-        let color: Color
-    }
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                usageCard
-                if isLeakSuspect { leakBanner }
-                historyCard
-                if process.isGroup && !children.isEmpty { childrenCard }
-                // Without task_for_pid only "wired" is known, and a chart with
-                // that one bar would misrepresent what the memory is made of.
-                if !process.isRestricted && !slices.isEmpty { compositionCard }
-                detailsCard
-                ProcessDeepDiveCards(process: process, allProcesses: allProcesses)
-                if onTerminate != nil { actions }
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            actions
+            Picker("Phần chi tiết", selection: $tab) {
+                Text("Tổng quan").tag(Tab.summary)
+                Text("Tiến trình").tag(Tab.processes)
+                Text("Nâng cao").tag(Tab.advanced)
             }
-            .padding(16)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    switch tab {
+                    case .summary:   summaryTab
+                    case .processes: processesTab
+                    case .advanced:  advancedTab
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(width: 330)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .confirmationDialog("Khởi động lại “\(process.displayName)”?", isPresented: $confirmRestart) {
-            Button("Khởi động lại") { onRestart?() }
-            Button("Huỷ", role: .cancel) {}
-        } message: {
-            Text(verbatim: String(localized: "Ứng dụng sẽ thoát bình thường (có thể hỏi lưu tệp) rồi tự mở lại. Cửa sổ và tab chỉ được mở lại nếu ứng dụng hỗ trợ khôi phục."))
+        .card(fillHeight: true)
+        .frame(width: width)
+        .padding(.trailing, 20)
+        .padding(.bottom, 20)
+        .padding(.leading, 8)
+        .task(id: tab == .summary ? 0 : process.pid) {
+            details = nil
+            guard tab != .summary else { return }
+            let pid = process.pid, members = process.memberPIDs
+            let read = await Task.detached(priority: .userInitiated) { ProcessDetails.read(pid: pid, members: members) }.value
+            if !Task.isCancelled { details = read }
+        }
+        .onChange(of: process.pid) { showAllChildren = false }
+        .sheet(isPresented: $showsVMMap) {
+            VMMapSheet(process: process) { showsVMMap = false }
         }
     }
 
     // MARK: - Header
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AppIconView(process: process, size: 44)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: process.displayName)
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(2)
-                Text(verbatim: process.isGroup
-                     ? String(localized: "\(process.memberCount) tiến trình · PID chính \(String(process.pid))")
-                     : "PID \(process.pid)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Text(verbatim: String(localized: "Tài khoản: \(process.user)"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                AppIconView(process: process, size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: process.displayName)
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(2)
+                    Text(verbatim: process.isGroup
+                         ? String(localized: "\(process.memberCount) tiến trình · PID chính \(String(process.pid))")
+                         : "PID \(process.pid)")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .help(String(localized: "Tài khoản: \(process.user)"))
+                Spacer(minLength: 0)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("Đóng bảng chi tiết")
             }
-            Spacer(minLength: 4)
-            Button(action: onClose) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.tertiary)
-            }
-            .buttonStyle(.plain)
-            .help("Đóng bảng chi tiết")
-        }
-    }
-
-    // MARK: - Usage
-
-    private var usageCard: some View {
-        let share = totalPhysicalMemory > 0 ? Double(process.physicalFootprint) / Double(totalPhysicalMemory) : 0
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Bộ nhớ đang dùng")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(verbatim: ByteFormatter.format(process.physicalFootprint))
-                    .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
-                Spacer()
-                Text(verbatim: "\(ByteFormatter.formatPercent(part: process.physicalFootprint, whole: totalPhysicalMemory)) RAM")
-                    .font(.callout.monospacedDigit())
+                    .font(.system(size: 24, weight: .bold).monospacedDigit())
+                Text(verbatim: "\(ByteFormatter.formatPercent(part: process.physicalFootprint, whole: viewModel.totalPhysicalMemory)) RAM")
+                    .font(.system(size: 13).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            ProgressView(value: min(share, 1))
-                .tint(share > 0.15 ? .orange : MemoryColors.appMemory)
-            Text(verbatim: onTerminate != nil && terminationBlockReason == nil
-                 ? String(localized: "Thoát ứng dụng này sẽ giải phóng khoảng \(ByteFormatter.format(process.physicalFootprint)).")
-                 : String(localized: "Con số giống cột Bộ nhớ trong Activity Monitor."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .help(ByteFormatter.tooltip(process.physicalFootprint))
         }
-        .card(padding: 14)
-        .help(ByteFormatter.tooltip(process.physicalFootprint))
     }
 
-    // MARK: - Banners
+    // MARK: - Actions
 
-    private var leakBanner: some View {
-        banner(
-            icon: "chart.line.uptrend.xyaxis",
-            color: .orange,
-            title: String(localized: "RAM tăng liên tục"),
-            message: String(localized: "Tiến trình này dùng RAM ngày càng nhiều mà không giảm, có thể bị rò rỉ bộ nhớ. Khởi động lại sẽ lấy lại phần RAM đó."),
-            showsRestart: onRestart != nil
-        )
-    }
+    private var actions: some View {
+        let blocked = viewModel.terminationBlockReason(for: process)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    pendingForceQuit = false
+                } label: {
+                    Text("Thoát").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(blocked != nil)
+                .help(process.isGroup
+                      ? String(localized: "Thoát \(process.displayName) cùng \(process.memberCount) tiến trình của nó. Ứng dụng có thể hỏi lưu tệp trước.")
+                      : String(localized: "Thoát \(process.name). Ứng dụng có thể hỏi lưu tệp trước."))
 
-    private func banner(icon: String, color: Color, title: String, message: String, showsRestart: Bool = false) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-                .font(.subheadline)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title)
-                    .font(.caption.weight(.semibold))
-                Text(verbatim: message)
-                    .font(.caption)
+                if viewModel.restartingPIDs.contains(process.pid) {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Đang khởi động lại…").font(.system(size: 12)).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                } else if viewModel.restartBlockReason(for: process) == nil {
+                    Button {
+                        confirmRestart = true
+                    } label: {
+                        Text("Khởi động lại").lineLimit(1).frame(maxWidth: .infinity)
+                    }
+                    .help("Thoát \(process.displayName) bình thường rồi tự mở lại: lấy lại phần RAM ứng dụng tích tụ khi chạy lâu.")
+                }
+
+                moreMenu(isBlocked: blocked != nil)
+            }
+            .controlSize(.large)
+            .themedButtonShape()
+
+            if let blocked {
+                Label(blocked, systemImage: "lock.fill")
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if showsRestart && !isRestarting {
-                    Button("Khởi động lại ngay") { confirmRestart = true }
-                        .controlSize(.small)
-                        .padding(.top, 4)
+                    .lineLimit(3)
+            }
+        }
+        .confirmationDialog(
+            pendingForceQuit == true ? String(localized: "Buộc thoát “\(process.displayName)”?") : String(localized: "Thoát “\(process.displayName)”?"),
+            isPresented: Binding(get: { pendingForceQuit != nil }, set: { if !$0 { pendingForceQuit = nil } })
+        ) {
+            if let force = pendingForceQuit {
+                Button(force ? String(localized: "Buộc thoát") : String(localized: "Thoát"), role: force ? .destructive : nil) {
+                    viewModel.terminateProcess(process, force: force)
+                    pendingForceQuit = nil
                 }
             }
+            Button("Huỷ", role: .cancel) { pendingForceQuit = nil }
+        } message: {
+            Text(verbatim: pendingForceQuit == true
+                 ? String(localized: "Ứng dụng bị đóng ngay lập tức. Mọi dữ liệu chưa lưu sẽ bị mất.")
+                 : String(localized: "Ứng dụng sẽ đóng bình thường và có thể hỏi bạn lưu tệp."))
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background {
+            // A dialog of its own: two on one view would replace each other.
+            Color.clear.confirmationDialog("Khởi động lại “\(process.displayName)”?", isPresented: $confirmRestart) {
+                Button("Khởi động lại") { viewModel.restartApp(process) }
+                Button("Huỷ", role: .cancel) {}
+            } message: {
+                Text(verbatim: String(localized: "Ứng dụng sẽ thoát bình thường (có thể hỏi lưu tệp) rồi tự mở lại. Cửa sổ và tab chỉ được mở lại nếu ứng dụng hỗ trợ khôi phục."))
+            }
+        }
     }
 
-    // MARK: - History
+    private func moreMenu(isBlocked: Bool) -> some View {
+        Menu {
+            Button("Buộc thoát…", role: .destructive) { pendingForceQuit = true }
+                .disabled(isBlocked)
+            Divider()
+            if viewModel.ignoreKey(for: process) != nil {
+                Toggle("Bỏ qua trong gợi ý", isOn: Binding(
+                    get: { viewModel.isIgnored(process) },
+                    set: { if $0 { viewModel.ignore(process) } else { viewModel.unignore(process) } }
+                ))
+            }
+            if let url = ProcessTableView.Coordinator.revealURL(for: process) {
+                Button("Hiện trong Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+            Button("Sao chép PID") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(String(process.pid), forType: .string)
+            }
+        } label: {
+            // In a Text, so the button is as tall as the two next to it.
+            Text(Image(systemName: "ellipsis")).accessibilityLabel("Thao tác khác")
+        }
+        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .fixedSize()
+        .help("Buộc thoát, bỏ qua, hiện trong Finder, sao chép PID")
+    }
 
-    /// Memory over the last ~75 minutes: one sample a minute, plus now.
-    private var historyCard: some View {
+    // MARK: - Tổng quan
+
+    @ViewBuilder
+    private var summaryTab: some View {
+        if viewModel.isLeakSuspect(process) {
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: "chart.line.uptrend.xyaxis").foregroundStyle(Theme.attention)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("RAM tăng liên tục").fontWeight(.semibold)
+                    Text("Ứng dụng dùng RAM ngày càng nhiều mà không giảm, có thể bị rò rỉ bộ nhớ. Khởi động lại sẽ lấy lại phần RAM đó.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 12.5))
+            }
+        }
+
+        let history = viewModel.memoryHistory(for: process)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("RAM theo thời gian")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if let first = history.first, let last = history.last, history.count >= 3 {
-                    Text(verbatim: String(localized: "\(MemoryInsightsEngine.formatDuration(last.time.timeIntervalSince(first.time))) qua"))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
+            InspectorHeading(text: history.count >= 3
+                ? String(localized: "RAM trong \(MemoryInsightsEngine.formatDuration(history.last!.time.timeIntervalSince(history.first!.time)))")
+                : String(localized: "RAM theo thời gian"))
             if history.count >= 3 {
-                historyChart
-                Text(verbatim: historySummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                historyChart(history)
+                InspectorNote(text: historySummary(history))
             } else {
-                Text("Đang ghi lại, mỗi phút một điểm. Biểu đồ có sau vài phút.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                InspectorNote(text: String(localized: "Đang ghi lại, mỗi phút một điểm. Biểu đồ có sau vài phút."))
             }
         }
-        .card(padding: 14)
+
+        HStack(alignment: .top, spacing: 16) {
+            Figure(title: String(localized: "CPU hiện tại"), value: ByteFormatter.formatPercent(process.cpuPercent),
+                   help: String(localized: "Tính theo một nhân: 100% là một nhân chạy hết công suất."))
+            Figure(title: String(localized: "Thường trú (RSS)"), value: ByteFormatter.format(process.residentSize),
+                   help: String(localized: "Số trang đang nằm trong RAM, gồm cả phần dùng chung với tiến trình khác."))
+        }
+
+        if viewModel.ignoreKey(for: process) != nil {
+            Divider()
+            HStack {
+                Text("Báo khi dùng quá").font(.system(size: 13))
+                Spacer(minLength: 8)
+                AppLimitPicker(limitGB: viewModel.appLimit(for: process)) { viewModel.setAppLimit($0, for: process) }
+            }
+        }
     }
 
-    private var historyChart: some View {
-        let color = isLeakSuspect ? Color.orange : MemoryColors.appMemory
+    private func historyChart(_ history: [FootprintPoint]) -> some View {
+        let color = viewModel.isLeakSuspect(process) ? Color.orange : MemoryColors.appMemory
         let scale = HistoryAxis(history: history)
         // From zero: a zoomed axis would make small changes look dramatic.
         return Chart(history) { point in
@@ -242,7 +298,7 @@ struct ProcessInspectorView: View {
     }
 
     /// "Tăng 1,2 GB trong 40 phút qua (thấp nhất …, cao nhất …)."
-    private var historySummary: String {
+    private func historySummary(_ history: [FootprintPoint]) -> String {
         guard let first = history.first, let last = history.last else { return "" }
         let values = history.map(\.bytes)
         let low = values.min() ?? 0
@@ -261,183 +317,142 @@ struct ProcessInspectorView: View {
             : String(localized: "Giảm \(amount) trong \(span) qua (\(range)).")
     }
 
-    // MARK: - Child Processes
+    // MARK: - Tiến trình
 
-    private var childrenCard: some View {
-        let shown = showAllChildren ? children : Array(children.prefix(childPreviewCount))
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: String(localized: "Tiến trình con (\(children.count))"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("RAM · CPU")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            ForEach(shown) { child in
-                childRow(child)
-            }
-            if children.count > childPreviewCount {
-                Button(showAllChildren ? String(localized: "Thu gọn") : String(localized: "Hiện tất cả \(children.count) tiến trình")) {
-                    showAllChildren.toggle()
+    @ViewBuilder
+    private var processesTab: some View {
+        let children = viewModel.groupByApp ? viewModel.memberProcesses(of: process) : []
+        if process.isGroup && !children.isEmpty {
+            let shown = showAllChildren ? children : Array(children.prefix(childPreviewCount))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    InspectorHeading(text: String(localized: "Tiến trình con (\(children.count))"))
+                    Spacer()
+                    Text("RAM · CPU").font(.system(size: 11)).foregroundStyle(.secondary)
+                        .padding(.trailing, 30) // past the ✕ of the rows
                 }
-                .buttonStyle(.link)
-                .font(.caption)
+                ForEach(shown) { child in
+                    childRow(child)
+                    Divider().opacity(0.6)
+                }
+                if children.count > childPreviewCount {
+                    Button(showAllChildren ? String(localized: "Thu gọn") : String(localized: "Hiện tất cả \(children.count) tiến trình")) {
+                        showAllChildren.toggle()
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12.5))
+                }
+            }
+            .confirmationDialog(
+                "Thoát “\(pendingChild?.name ?? "")”?",
+                isPresented: Binding(get: { pendingChild != nil }, set: { if !$0 { pendingChild = nil } }),
+                presenting: pendingChild
+            ) { child in
+                Button("Thoát") { viewModel.terminateProcess(child, force: false) }
+                Button("Huỷ", role: .cancel) {}
+            } message: { child in
+                Text(verbatim: child.pid == process.pid
+                     ? String(localized: "Đây là tiến trình chính: thoát nó sẽ thoát cả \(process.displayName) (có thể hỏi lưu tệp).")
+                     : String(localized: "Chỉ thoát tiến trình này (PID \(String(child.pid))). Ứng dụng có thể mở lại nó khi cần, ví dụ tải lại một tab."))
             }
         }
-        .card(padding: 14)
-        .onChange(of: process.pid) { showAllChildren = false }
-        .confirmationDialog(
-            "Thoát “\(pendingChild?.name ?? "")”?",
-            isPresented: Binding(get: { pendingChild != nil }, set: { if !$0 { pendingChild = nil } }),
-            presenting: pendingChild
-        ) { child in
-            Button("Thoát") { onTerminateChild?(child) }
-            Button("Huỷ", role: .cancel) {}
-        } message: { child in
-            Text(verbatim: child.pid == process.pid
-                 ? String(localized: "Đây là tiến trình chính: thoát nó sẽ thoát cả \(process.displayName) (có thể hỏi lưu tệp).")
-                 : String(localized: "Chỉ thoát tiến trình này (PID \(String(child.pid))). Ứng dụng có thể mở lại nó khi cần, ví dụ tải lại một tab."))
+        if let details {
+            ProcessTreeSection(process: process, details: details, allProcesses: viewModel.processes)
         }
     }
 
     private func childRow(_ child: ProcessMemoryInfo) -> some View {
-        let blocked = childBlockReason(child)
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: child.name)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(verbatim: child.pid == process.pid ? String(localized: "PID \(String(child.pid)) · tiến trình chính") : "PID \(child.pid)")
-                    .font(.caption2.monospacedDigit())
+                    .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             .help(child.executablePath ?? child.name)
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 1) {
                 Text(verbatim: ByteFormatter.format(child.physicalFootprint))
-                    .font(.caption.monospacedDigit())
+                    .font(.system(size: 12.5).monospacedDigit())
                 Text(verbatim: ByteFormatter.formatPercent(child.cpuPercent))
-                    .font(.caption2.monospacedDigit())
+                    .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            if onTerminateChild != nil {
-                Group {
-                    if let blocked {
-                        Image(systemName: "lock.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .help(blocked)
-                    } else {
-                        Button {
-                            pendingChild = child
-                        } label: {
-                            Image(systemName: "xmark.circle")
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help("Thoát riêng tiến trình \(child.name)")
+            Group {
+                if let blocked = viewModel.terminationBlockReason(for: child) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .help(blocked)
+                } else {
+                    Button { pendingChild = child } label: {
+                        Image(systemName: "xmark.circle")
                     }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Thoát riêng tiến trình \(child.name)")
                 }
-                .frame(width: 18)
             }
+            .frame(width: 22)
         }
     }
 
-    // MARK: - Composition
+    // MARK: - Nâng cao
 
-    private var slices: [Slice] {
-        [
-            Slice(id: "private", name: String(localized: "Riêng"), bytes: process.privateSize, color: MemoryColors.private),
-            Slice(id: "compressed", name: String(localized: "Đã nén"), bytes: process.compressedSize, color: MemoryColors.compressed),
-            Slice(id: "wired", name: String(localized: "Cố định"), bytes: process.wiredSize, color: MemoryColors.wired),
-            Slice(id: "shared", name: String(localized: "Dùng chung"), bytes: process.sharedSize, color: MemoryColors.shared),
-            Slice(id: "purgeable", name: String(localized: "Có thể huỷ"), bytes: process.purgeableSize, color: MemoryColors.purgeable),
-        ].filter { $0.bytes > 0 }
-    }
-
-    private var compositionCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Thành phần bộ nhớ")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Chart(slices) { slice in
-                BarMark(
-                    x: .value("MB", Double(slice.bytes) / 1_048_576.0),
-                    y: .value(String(localized: "Loại"), slice.name)
-                )
-                .foregroundStyle(slice.color)
-                .annotation(position: .trailing) {
-                    Text(verbatim: ByteFormatter.format(slice.bytes, style: .compact))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .chartXAxis(.hidden)
-            .frame(height: CGFloat(max(60, slices.count * 26)))
-        }
-        .card(padding: 14)
-    }
-
-    // MARK: - Details
-
-    private var detailsCard: some View {
+    @ViewBuilder
+    private var advancedTab: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Chi tiết")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            row(String(localized: "Bộ nhớ (footprint)"), bytes: process.physicalFootprint, bold: true)
-            Divider().opacity(0.4)
+            InspectorHeading(text: String(localized: "Bộ nhớ"))
+            row(String(localized: "Đang dùng (footprint)"), bytes: process.physicalFootprint)
             row(String(localized: "Thường trú (RSS)"), bytes: process.residentSize)
             if process.wiredSize > 0 {
                 row(String(localized: "Cố định"), bytes: process.wiredSize)
             }
-            textRow(String(localized: "CPU hiện tại"), ByteFormatter.formatPercent(process.cpuPercent))
-            if process.cpuTimeNanos > 0 {
-                textRow(String(localized: "Thời gian CPU"), Self.formatCPUTime(process.cpuTimeNanos))
-            }
             if process.isRestricted {
                 // Only rows we can actually read; one note instead of four
                 // "Không đọc được" lines.
-                Label("macOS (SIP) không cho xem phần riêng / nén / dùng chung. Các số trên vẫn chính xác.", systemImage: "lock.shield")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
+                InspectorNote(text: String(localized: "macOS (SIP) không cho xem phần riêng / nén / dùng chung. Các số trên vẫn chính xác."))
             } else {
                 row(String(localized: "Riêng"), bytes: process.privateSize)
                 row(String(localized: "Đã nén"), bytes: process.compressedSize)
                 row(String(localized: "Dùng chung"), bytes: process.sharedSize)
                 row(String(localized: "Có thể huỷ"), bytes: process.purgeableSize)
             }
+            if process.cpuTimeNanos > 0 {
+                HStack {
+                    Text("Thời gian CPU").foregroundStyle(.secondary)
+                    Spacer()
+                    Text(verbatim: Self.formatCPUTime(process.cpuTimeNanos)).monospacedDigit()
+                }
+                .font(.system(size: 12.5))
+            }
         }
-        .card(padding: 14)
+        if let details {
+            ProcessCommandSection(details: details)
+            ProcessPortsSection(process: process, details: details)
+        }
+        Button {
+            showsVMMap = true
+        } label: {
+            Text("Bản đồ vùng nhớ (VM Map)…").frame(maxWidth: .infinity)
+        }
+        .controlSize(.large)
+        .themedButtonShape()
+        .help("Bộ nhớ ảo của tiến trình chia theo mục đích: MALLOC, STACK, IOSURFACE, thư viện…")
     }
 
-    private func row(_ label: String, bytes: UInt64, bold: Bool = false) -> some View {
+    private func row(_ label: String, bytes: UInt64) -> some View {
         HStack {
-            Text(verbatim: label)
-                .font(.caption)
-                .foregroundStyle(bold ? .primary : .secondary)
+            Text(verbatim: label).foregroundStyle(.secondary)
             Spacer()
             Text(verbatim: ByteFormatter.format(bytes))
-                .font(.system(size: 12).monospacedDigit())
-                .fontWeight(bold ? .semibold : .regular)
+                .monospacedDigit()
                 .help(ByteFormatter.tooltip(bytes))
         }
-    }
-
-    private func textRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(verbatim: label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(verbatim: value)
-                .font(.system(size: 12).monospacedDigit())
-        }
+        .font(.system(size: 12.5))
     }
 
     /// Total CPU time used since launch: "8,4 giây", "3 phút 12 giây", "2 giờ 5 phút".
@@ -453,97 +468,30 @@ struct ProcessInspectorView: View {
         }
         return String(localized: "\(minutes) phút \(total % 60) giây")
     }
+}
 
-    // MARK: - Actions
+// MARK: - Text
 
-    private var revealURL: URL? {
-        ProcessTableView.Coordinator.revealURL(for: process)
+/// A heading inside the inspector.
+struct InspectorHeading: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: 13, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
     }
+}
 
-    private var actions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    pendingForceQuit = false
-                } label: {
-                    Label("Thoát", systemImage: "xmark.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .help(process.isGroup
-                      ? String(localized: "Thoát \(process.displayName) cùng \(process.memberCount) tiến trình của nó. Ứng dụng có thể hỏi lưu tệp trước.")
-                      : String(localized: "Thoát \(process.name). Ứng dụng có thể hỏi lưu tệp trước."))
+struct InspectorNote: View {
+    let text: String
 
-                Button(role: .destructive) {
-                    pendingForceQuit = true
-                } label: {
-                    Label("Buộc thoát", systemImage: "bolt.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .help("Đóng ngay lập tức. Dữ liệu chưa lưu sẽ bị mất.")
-            }
-            .controlSize(.large)
-            .disabled(terminationBlockReason != nil)
-
-            if onRestart != nil {
-                Button {
-                    confirmRestart = true
-                } label: {
-                    if isRestarting {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Đang khởi động lại…")
-                        }
-                        .frame(maxWidth: .infinity)
-                    } else {
-                        Label("Khởi động lại", systemImage: "arrow.clockwise.circle")
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .controlSize(.large)
-                .disabled(isRestarting)
-                .help("Thoát \(process.displayName) bình thường rồi tự mở lại: lấy lại phần RAM ứng dụng tích tụ khi chạy lâu.")
-            }
-
-            if let reason = terminationBlockReason {
-                Label(reason, systemImage: "lock.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let onSetLimit {
-                AppLimitMenu(limitGB: limitGB, onChange: onSetLimit)
-            }
-
-            if let url = revealURL {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                } label: {
-                    Label("Hiện trong Finder", systemImage: "folder")
-                        .frame(maxWidth: .infinity)
-                }
-                .controlSize(.regular)
-            }
-        }
-        .confirmationDialog(
-            pendingForceQuit == true ? String(localized: "Buộc thoát “\(process.displayName)”?") : String(localized: "Thoát “\(process.displayName)”?"),
-            isPresented: Binding(
-                get: { pendingForceQuit != nil },
-                set: { if !$0 { pendingForceQuit = nil } }
-            )
-        ) {
-            if let force = pendingForceQuit {
-                Button(force ? String(localized: "Buộc thoát") : String(localized: "Thoát"), role: force ? .destructive : nil) {
-                    onTerminate?(force)
-                    pendingForceQuit = nil
-                }
-            }
-            Button("Huỷ", role: .cancel) { pendingForceQuit = nil }
-        } message: {
-            Text(verbatim: pendingForceQuit == true
-                 ? String(localized: "Ứng dụng bị đóng ngay lập tức. Mọi dữ liệu chưa lưu sẽ bị mất.")
-                 : String(localized: "Ứng dụng sẽ đóng bình thường và có thể hỏi bạn lưu tệp."))
-        }
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: 12.5))
+            .foregroundStyle(.secondary)
+            // Inside the inspector's ScrollView, so growing is safe here.
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

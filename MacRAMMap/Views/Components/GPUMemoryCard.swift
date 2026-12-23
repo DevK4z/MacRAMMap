@@ -2,7 +2,7 @@
 //  GPUMemoryCard.swift
 //  MacRAMMap
 //
-//  "Bộ nhớ GPU (Unified)" on Tổng quan and Áp lực bộ nhớ. Shows nothing on a
+//  "Bộ nhớ GPU (Unified)" on Áp lực bộ nhớ. Shows nothing on a
 //  Mac whose graphics driver does not report its memory.
 //
 
@@ -17,9 +17,7 @@ struct GPUMemoryCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 SectionHeader(
                     title: String(localized: "Bộ nhớ GPU (Unified)"),
-                    subtitle: String(localized: "GPU dùng chung RAM với CPU: phần này đã nằm trong RAM đang dùng, không cộng thêm"),
-                    systemImage: "display",
-                    tint: MemoryColors.gpu
+                    subtitle: String(localized: "GPU dùng chung RAM với CPU: phần này đã nằm trong RAM đang dùng, không cộng thêm")
                 ) {
                     if let percent = gpu.utilizationPercent {
                         Text(verbatim: String(localized: "GPU đang chạy \(percent)%"))
@@ -29,7 +27,7 @@ struct GPUMemoryCard: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(verbatim: ByteFormatter.format(gpu.inUseBytes))
-                        .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: 20, weight: .semibold).monospacedDigit())
                     Text(verbatim: String(localized: "đang dùng · đã cấp phát \(ByteFormatter.format(gpu.allocatedBytes))"))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)

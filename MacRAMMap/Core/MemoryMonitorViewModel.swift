@@ -61,6 +61,22 @@ struct BackgroundQuitRequest: Identifiable {
     let apps: [ProcessMemoryInfo]
 }
 
+/// A message shown for a few seconds at the bottom of the main window.
+struct StatusNotice: Equatable {
+    let id = UUID()
+    let text: String
+    let isError: Bool
+}
+
+/// Which rows the Ứng dụng screen lists.
+enum AppFilter: CaseIterable {
+    case all
+    /// Open but not used: the quit suggestions.
+    case idle
+    /// Without macOS's own agents and daemons.
+    case notMacOS
+}
+
 struct PressureEvent: Identifiable, Sendable {
     let id = UUID()
     let timestamp: Date
@@ -153,11 +169,36 @@ final class MemoryMonitorViewModel {
     var isCleaning: Bool = false
     var lastCleanResult: MemoryCleanResult?
     var lastRefresh: Date = .now
-    var statusMessage: String = String(localized: "Sẵn sàng")
+    /// What just happened, in words. Shown for a few seconds as `notice`.
+    var statusMessage = "" {
+        didSet { showNotice(statusMessage) }
+    }
     var lastError: String?
+    private(set) var notice: StatusNotice?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
+    private func showNotice(_ text: String) {
+        noticeTask?.cancel()
+        guard !text.isEmpty, isMainWindowOpen else {
+            if notice != nil { notice = nil }
+            return
+        }
+        let shown = StatusNotice(text: text, isError: lastError != nil)
+        notice = shown
+        // A clean replaces its own message when it ends.
+        guard !isCleaning else { return }
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(shown.isError ? 12 : 7))
+            guard !Task.isCancelled, self?.notice == shown else { return }
+            self?.notice = nil
+        }
+    }
+
+    func dismissNotice() { showNotice("") }
 
     // ── Process Tab State ──────────────────────────────────────────────────
     var processSearchText: String = ""
+    var appFilter = AppFilter.all
     /// System processes left out of the list (macOS blocks reading them).
     var unreadableProcessCount: Int = 0
     var selectedProcessPID: Int32?
@@ -175,12 +216,16 @@ final class MemoryMonitorViewModel {
     var isProcessesTabVisible: Bool = false {
         didSet {
             if isProcessesTabVisible && !oldValue,
-               lastProcessCollection.map({ Date().timeIntervalSince($0) > 3 }) ?? true {
+               processesDate.map({ Date().timeIntervalSince($0) > 3 }) ?? true {
                 refreshAll()
             }
         }
     }
+    /// The last walk over all processes, by the window or the background monitor.
     @ObservationIgnored private var lastProcessCollection: Date?
+    /// When `processes` was read. The background monitor does not fill it, so
+    /// it can be much older than the last walk.
+    @ObservationIgnored private var processesDate: Date?
 
     // ── Insights / Menu Bar / Alerts ───────────────────────────────────────
     /// Latest counters for the views. The background monitor reads new ones
@@ -215,7 +260,17 @@ final class MemoryMonitorViewModel {
     /// Screen the main window should switch to (a notification was clicked).
     /// ContentView applies it and sets it back to nil.
     var requestedScreen: ContentView.Screen?
-    var quitSuggestions: [QuitSuggestion] = []
+    var quitSuggestions: [QuitSuggestion] = [] {
+        didSet {
+            idlePIDs = Set(quitSuggestions.flatMap { [$0.group.pid] + $0.group.memberPIDs })
+        }
+    }
+    /// Every process of the suggested apps.
+    @ObservationIgnored private(set) var idlePIDs: Set<Int32> = []
+    /// RAM quitting all suggested apps gives back.
+    var reclaimableByQuitting: UInt64 {
+        quitSuggestions.reduce(0) { $0 &+ $1.group.physicalFootprint }
+    }
     var leakSuspects: [LeakSuspect] = [] {
         didSet { leakSuspectPIDs = Set(leakSuspects.map(\.pid)) }
     }
@@ -263,6 +318,7 @@ final class MemoryMonitorViewModel {
         lastCleanResult = nil
         snapshotComparison = nil
         selectedProcessPID = nil
+        dismissNotice()
         AppIconCache.clear()
         insights.shrink()
         mrm_rs_shrink_caches()
@@ -405,9 +461,15 @@ final class MemoryMonitorViewModel {
     }
 
     var filteredProcesses: [ProcessMemoryInfo] {
+        let rows: [ProcessMemoryInfo] = switch appFilter {
+        case .all:      displayedProcesses
+        // quitSuggestions, not idlePIDs alone: views follow it.
+        case .idle:     quitSuggestions.isEmpty ? [] : displayedProcesses.filter { idlePIDs.contains($0.pid) }
+        case .notMacOS: displayedProcesses.filter { !$0.isMacOSComponent }
+        }
         let query = processSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return displayedProcesses }
-        return displayedProcesses.filter { proc in
+        guard !query.isEmpty else { return rows }
+        return rows.filter { proc in
             proc.displayName.localizedCaseInsensitiveContains(query)
                 || proc.name.localizedCaseInsensitiveContains(query)
                 || proc.user.localizedCaseInsensitiveContains(query)
@@ -491,17 +553,16 @@ final class MemoryMonitorViewModel {
             do {
                 let result = try await MemoryCleaner.execute(action)
                 self.lastCleanResult = result
-                let deltaStr = ByteFormatter.formatDelta(result.freeGainBytes)
-                self.statusMessage = String(localized: "\(action.title) xong (RAM trống \(deltaStr)). macOS sẽ nạp lại bộ nhớ đệm sau vài giây, đó là bình thường.")
                 self.isCleaning = false
+                self.statusMessage = ""   // the result banner says it all
                 self.refreshAll()
             } catch MemoryCleanError.cancelledByUser {
-                self.statusMessage = String(localized: "Đã huỷ dọn RAM")
                 self.isCleaning = false
+                self.statusMessage = String(localized: "Đã huỷ dọn RAM")
             } catch {
+                self.isCleaning = false
                 self.lastError = error.localizedDescription
                 self.statusMessage = String(localized: "Dọn RAM thất bại: \(error.localizedDescription)")
-                self.isCleaning = false
             }
         }
     }
@@ -1044,7 +1105,7 @@ final class MemoryMonitorViewModel {
         return SnapshotComparison.Side(label: label, system: system, processes: processes)
     }
 
-    /// File errors as an alert: the status bar may not be on screen.
+    /// File errors as an alert: the main window may not be on screen.
     private func showError(_ title: String, _ error: Error) {
         lastError = error.localizedDescription
         statusMessage = "\(title): \(error.localizedDescription)"
@@ -1119,6 +1180,8 @@ final class MemoryMonitorViewModel {
     func showMainWindow(screen: ContentView.Screen? = nil, selecting pid: Int32? = nil) {
         if let pid {
             if !groupByApp { groupByApp = true }   // clears the selection: set it after
+            appFilter = .all
+            processSearchText = ""
             selectedProcessPID = pid
         }
         if let screen { requestedScreen = screen }
@@ -1156,8 +1219,6 @@ final class MemoryMonitorViewModel {
         isRefreshing = true
         let includeProcesses = forceProcesses || isProcessesTabVisible || isPerformanceTabVisible || processes.isEmpty
 
-        // No "Đang đọc…" message first: a refresh takes milliseconds, so it
-        // only flickered and cost an extra redraw of the status bar.
         Task {
             do {
                 let payload = try await collector.collectSystemAndProcesses(includeProcesses: includeProcesses)
@@ -1167,14 +1228,12 @@ final class MemoryMonitorViewModel {
                 if self.lastError != nil { self.lastError = nil }
                 if includeProcesses {
                     self.processes = payload.processes
+                    self.processesDate = payload.snapshot.timestamp
                     if self.unreadableProcessCount != payload.unreadableProcessCount {
                         self.unreadableProcessCount = payload.unreadableProcessCount
                     }
                     self.lastProcessCollection = payload.snapshot.timestamp
                     self.ingestInsights(payload.processes, groups: self.groupedProcesses, at: payload.snapshot.timestamp)
-                    self.setStatus(String(localized: "Đã cập nhật \(payload.processes.count) tiến trình"))
-                } else {
-                    self.setStatus(String(localized: "Đã cập nhật số liệu bộ nhớ"))
                 }
             } catch {
                 self.lastError = error.localizedDescription
@@ -1182,11 +1241,6 @@ final class MemoryMonitorViewModel {
             }
             self.isRefreshing = false
         }
-    }
-
-    /// Status-bar text, assigned only when it changes.
-    private func setStatus(_ message: String) {
-        if statusMessage != message { statusMessage = message }
     }
 
     // MARK: - Background Monitor (menu bar + alerts)

@@ -2,9 +2,9 @@
 //  ContentView.swift
 //  MacRAMMap
 //
-//  Main window: native macOS sidebar (Tổng quan / Ứng dụng / Hiệu năng / Áp lực bộ nhớ)
-//  with a live mini-gauge, a unified toolbar (auto-refresh, Dọn RAM, Làm mới),
-//  the selected screen, and a slim status bar.
+//  Main window: the sidebar (Tổng quan / Ứng dụng / Hiệu năng / Áp lực bộ nhớ),
+//  the toolbar (Thoát ứng dụng nền, Dọn RAM, and a menu for the rest), the
+//  selected screen, and what just happened as a short notice at the bottom.
 //
 
 import SwiftUI
@@ -27,10 +27,10 @@ struct ContentView: View {
 
         var icon: String {
             switch self {
-            case .overview: "gauge.with.dots.needle.50percent"
-            case .apps:     "square.stack.3d.up"
-            case .performance: "speedometer"
-            case .pressure: "waveform.path.ecg"
+            case .overview: "square.grid.2x2"
+            case .apps:     "list.bullet"
+            case .performance: "chart.xyaxis.line"
+            case .pressure: "gauge.with.needle"
             }
         }
     }
@@ -75,8 +75,8 @@ struct ContentView: View {
     }
 
     private var splitView: some View {
-        // The parts that change every few seconds (sidebar gauge, status bar,
-        // page content) are separate views reading only their own data, so an
+        // The parts that change every few seconds (subtitle, notice, page
+        // content) are separate views reading only their own data, so an
         // update redraws them alone, not this body and the toolbar with it.
         NavigationSplitView {
             SidebarView(viewModel: viewModel, screen: $screen)
@@ -86,7 +86,7 @@ struct ContentView: View {
             // which SwiftUI measures at zero width. Wrapped text that grows at
             // that width (the clean-up banner) once made the columns ~1400 pt
             // tall in an 800 pt window; centred, they lost the sidebar, the
-            // hero card and the status bar. FillAvailableSpace never asks the
+            // hero card and the bottom edge. FillAvailableSpace never asks the
             // page for a size, which also saves re-measuring it every update.
             FillAvailableSpace {
                 VStack(spacing: 0) {
@@ -97,11 +97,12 @@ struct ContentView: View {
                     }
                     detailContent
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Divider()
-                    StatusBarView(viewModel: viewModel)
                 }
+                .background(Theme.page)
+                .overlay(alignment: .bottom) { NoticeView(viewModel: viewModel) }
             }
             .navigationTitle(screen.title)
+            .modifier(UpdatedSubtitle(viewModel: viewModel, screen: screen))
             .toolbar { toolbarContent }
         }
         .alert(
@@ -160,78 +161,97 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                Picker("Tự làm mới", selection: $viewModel.pollingInterval) {
-                    ForEach(PollingInterval.allCases) { interval in
-                        Text(verbatim: interval.title).tag(interval)
-                    }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Label(
-                    viewModel.pollingInterval == .manual ? String(localized: "Tự làm mới: tắt") : String(localized: "Tự làm mới: \(viewModel.pollingInterval.title)"),
-                    systemImage: viewModel.pollingInterval == .manual ? "timer" : "dot.radiowaves.left.and.right"
-                )
-            }
-            .labelStyle(.titleAndIcon)
-            .help("Tần suất tự làm mới số liệu trong cửa sổ")
-
-            Menu {
-                ForEach(MemoryCleanAction.allCases) { action in
-                    Button {
-                        viewModel.requestClean(action)
-                    } label: {
-                        Label(action.title, systemImage: action.systemImage)
-                    }
-                    .help(action.subtitle)
-                    if action == .cleanAll { Divider() }
-                }
-            } label: {
-                Label(viewModel.isCleaning ? String(localized: "Đang dọn…") : String(localized: "Dọn RAM"), systemImage: "sparkles")
-            } primaryAction: {
-                viewModel.requestClean(.cleanAll)
-            }
-            .labelStyle(.titleAndIcon)
-            .disabled(viewModel.isCleaning)
-            .help("Dọn bộ nhớ đệm. Bấm mũi tên để xem các tuỳ chọn khác.")
-
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 viewModel.requestQuitBackgroundApps()
             } label: {
                 Label("Thoát ứng dụng nền", systemImage: "xmark.app")
             }
+            .labelStyle(.titleAndIcon)
             .help("Thoát cùng lúc các ứng dụng đang mở mà bạn không dùng, sau khi xem danh sách")
-
-            Menu {
-                Button {
-                    viewModel.saveSnapshot()
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+        // The search field needs the room on Ứng dụng: cleaning is in ⋯ there.
+        if screen != .apps {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    cleanActions
                 } label: {
-                    Label("Lưu snapshot…", systemImage: "square.and.arrow.down")
+                    Label(viewModel.isCleaning ? String(localized: "Đang dọn…") : String(localized: "Dọn RAM"), systemImage: "sparkles")
+                } primaryAction: {
+                    viewModel.requestClean(.cleanAll)
                 }
-                Button {
-                    viewModel.openSnapshotForComparison()
-                } label: {
-                    Label("Mở & so sánh snapshot…", systemImage: "arrow.left.arrow.right")
-                }
-                Divider()
-                Button {
-                    viewModel.exportProcessesCSV()
-                } label: {
-                    Label("Xuất danh sách tiến trình (CSV)…", systemImage: "tablecells")
-                }
-            } label: {
-                Label("Snapshot", systemImage: "camera.viewfinder")
+                .labelStyle(.titleAndIcon)
+                .fixedSize()        // the toolbar cuts the title in a small window otherwise
+                .disabled(viewModel.isCleaning)
+                .help("Dọn bộ nhớ đệm. Bấm mũi tên để xem các tuỳ chọn khác.")
             }
-            .help("Lưu lại bộ nhớ lúc này để so sánh về sau, hoặc xuất danh sách tiến trình")
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
+        }
+        ToolbarItem(placement: .primaryAction) { moreMenu }
+    }
 
+    @ViewBuilder
+    private var cleanActions: some View {
+        ForEach(MemoryCleanAction.allCases) { action in
+            Button {
+                viewModel.requestClean(action)
+            } label: {
+                Label(action.title, systemImage: action.systemImage)
+            }
+            .help(action.subtitle)
+            if action == .cleanAll { Divider() }
+        }
+    }
+
+    private var moreMenu: some View {
+        Menu {
             Button {
                 viewModel.refreshAll(forceProcesses: screen == .apps || screen == .performance)
             } label: {
                 Label("Làm mới", systemImage: "arrow.clockwise")
             }
-            .help("Làm mới (⌘R)")
+            Picker(selection: $viewModel.pollingInterval) {
+                ForEach(PollingInterval.allCases) { interval in
+                    Text(verbatim: interval.title).tag(interval)
+                }
+            } label: {
+                Label("Tự làm mới", systemImage: "timer")
+            }
+            .pickerStyle(.menu)
+            if screen == .apps {
+                Menu {
+                    cleanActions
+                } label: {
+                    Label("Dọn RAM", systemImage: "sparkles")
+                }
+                .disabled(viewModel.isCleaning)
+            }
+            Divider()
+            Button {
+                viewModel.saveSnapshot()
+            } label: {
+                Label("Lưu snapshot…", systemImage: "square.and.arrow.down")
+            }
+            Button {
+                viewModel.openSnapshotForComparison()
+            } label: {
+                Label("Mở & so sánh snapshot…", systemImage: "arrow.left.arrow.right")
+            }
+            Button {
+                viewModel.exportProcessesCSV()
+            } label: {
+                Label("Xuất danh sách tiến trình (CSV)…", systemImage: "tablecells")
+            }
+        } label: {
+            Label("Thêm", systemImage: "ellipsis")
         }
+        .menuIndicator(.hidden)
+        .help("Làm mới, tự làm mới, snapshot và xuất CSV")
     }
 
     // MARK: - Clean Result Banner
@@ -240,7 +260,7 @@ struct ContentView: View {
         HStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.title3)
-                .foregroundStyle(.green)
+                .foregroundStyle(MemoryColors.good)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: String(localized: "\(result.action.title) xong sau \(ByteFormatter.number(result.duration, decimals: 1)) giây"))
                     .font(.callout.weight(.semibold))
@@ -263,22 +283,28 @@ struct ContentView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color.green.opacity(0.08))
+        .background(MemoryColors.good.opacity(0.1))
     }
 }
 
 // MARK: - Sidebar
 
-/// Sidebar list with the live RAM gauge at the bottom.
 private struct SidebarView: View {
     let viewModel: MemoryMonitorViewModel
     @Binding var screen: ContentView.Screen
 
-    private func badge(for item: ContentView.Screen) -> Int {
+    private func badge(for item: ContentView.Screen) -> String? {
         switch item {
-        case .apps:        viewModel.appsBadgeCount
-        case .performance: viewModel.performanceIssueCount
-        default:           0
+        case .apps:
+            let idle = viewModel.quitSuggestions.count
+            if idle > 0 { return String(localized: "\(idle) nên thoát") }
+            let count = viewModel.appsBadgeCount
+            return count > 0 ? String(localized: "\(count) cần để ý") : nil
+        case .performance:
+            let count = viewModel.performanceIssueCount
+            return count > 0 ? String(localized: "\(count) vấn đề") : nil
+        default:
+            return nil
         }
     }
 
@@ -287,79 +313,85 @@ private struct SidebarView: View {
             get: { screen },
             set: { if let newValue = $0 { screen = newValue } }
         )) {
-            Section {
-                ForEach(ContentView.Screen.allCases) { item in
-                    Label(item.title, systemImage: item.icon)
-                        .badge(badge(for: item))
-                        .tag(item)
-                }
+            ForEach(ContentView.Screen.allCases) { item in
+                Label(item.title, systemImage: item.icon)
+                    .badge(badge(for: item).map { Text(verbatim: $0) })
+                    .tag(item)
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            SidebarStatusView(viewModel: viewModel) { screen = .overview }
-        }
     }
 }
 
-/// Mini gauge under the sidebar list. The only sidebar part that changes
-/// every 5 s, so it is the only one redrawn then.
-private struct SidebarStatusView: View {
-    let viewModel: MemoryMonitorViewModel
-    let onTap: () -> Void
+// MARK: - Subtitle
 
-    var body: some View {
-        if let s = viewModel.liveSnapshot ?? viewModel.snapshot {
-            let level = viewModel.livePressureLevel
-            let fraction = s.totalPhysicalMemory > 0 ? Double(s.usedBytes) / Double(s.totalPhysicalMemory) : 0
-            HStack(spacing: 10) {
-                RingGauge(fraction: fraction, color: level.color, lineWidth: 5) {
-                    Text(verbatim: ByteFormatter.formatPercentRounded(part: s.usedBytes, whole: s.totalPhysicalMemory))
-                        .font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
-                }
-                .frame(width: 40, height: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: "\(ByteFormatter.format(s.usedBytes)) / \(ByteFormatter.format(s.totalPhysicalMemory, style: .gib))")
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                    Label(level.label, systemImage: level.systemImage)
-                        .font(.caption2)
-                        .foregroundStyle(level.color)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(10)
-            .help("RAM đang dùng và áp lực bộ nhớ, cập nhật mỗi 5 giây")
-            .onTapGesture(perform: onTap)
+/// Under the window title: "362 mục, tổng 11,2 GB" on Ứng dụng, else when the
+/// figures were read ("Cập nhật lúc 19:01").
+private struct UpdatedSubtitle: ViewModifier {
+    let viewModel: MemoryMonitorViewModel
+    let screen: ContentView.Screen
+
+    func body(content: Content) -> some View {
+        content.navigationSubtitle(Text(verbatim: subtitle))
+    }
+
+    private var subtitle: String {
+        if screen == .apps {
+            let rows = viewModel.filteredProcesses
+            let total = ByteFormatter.format(rows.reduce(UInt64(0)) { $0 &+ $1.physicalFootprint })
+            return viewModel.groupByApp
+                ? String(localized: "\(rows.count) mục, tổng \(total)")
+                : String(localized: "\(rows.count) tiến trình, tổng \(total)")
         }
+        let time = viewModel.liveSnapshot?.timestamp ?? viewModel.lastRefresh
+        return String(localized: "Cập nhật lúc \(DisplayFormat.hourMinute(time))")
     }
 }
 
-// MARK: - Status Bar
+// MARK: - Notice
 
-private struct StatusBarView: View {
+/// What just happened ("Đã thoát Dia, giải phóng khoảng 2,06 GB"), floating
+/// over the bottom of the page for a few seconds.
+private struct NoticeView: View {
     let viewModel: MemoryMonitorViewModel
 
     var body: some View {
-        HStack(spacing: 12) {
-            if viewModel.isCleaning {
-                ProgressView().controlSize(.mini)
-            } else if viewModel.lastError != nil {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+        ZStack {
+            if let notice = viewModel.notice {
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    if viewModel.isCleaning {
+                        ProgressView().controlSize(.small)
+                    } else if notice.isError {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    }
+                    Text(verbatim: notice.text)
+                        .font(.system(size: 13))
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                    if !viewModel.isCleaning {
+                        Button { viewModel.dismissNotice() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Đóng")
+                    }
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, viewModel.isCleaning ? 16 : 9)
+                .padding(.vertical, 9)
+                .floatingSurface(cornerRadius: Theme.isGlass ? 19 : 9)
+                .frame(maxWidth: 620)
+                .padding(16)
+                .transition(.opacity)
+                .onAppear { AccessibilityNotification.Announcement(notice.text).post() }
+                .id(notice.id)
             }
-            Text(verbatim: viewModel.statusMessage)
-                .foregroundStyle(viewModel.lastError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
-                .lineLimit(1)
-            Spacer()
-            Text(verbatim: String(localized: "Cập nhật lúc \(DisplayFormat.time(viewModel.lastRefresh))"))
-                .foregroundStyle(.tertiary)
-                .monospacedDigit()
         }
-        .font(.system(size: 11))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(.bar)
+        .animation(.easeOut(duration: 0.18), value: viewModel.notice)
     }
 }
 
