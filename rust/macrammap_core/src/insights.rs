@@ -618,6 +618,168 @@ impl MrmInsightsStore {
     }
 }
 
+// ── Hand-over ────────────────────────────────────────────────────────────────
+// MacRAMMap replaces itself with a fresh copy once its window has been closed
+// for a while. The copy gets this store, so leak detection and the per-app
+// history go on instead of starting over. Same Mac, same moment: native byte
+// order, and no attempt to read any other version.
+
+const STATE_MAGIC: &[u8; 8] = b"MRMINS01";
+
+/// Reads the parts of a saved state; `None` as soon as one is missing.
+struct StateReader<'a>(&'a [u8]);
+
+impl<'a> StateReader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        if n > self.0.len() {
+            return None;
+        }
+        let (head, tail) = self.0.split_at(n);
+        self.0 = tail;
+        Some(head)
+    }
+
+    fn u8(&mut self) -> Option<u8> {
+        self.take(1).map(|b| b[0])
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_ne_bytes(self.take(4)?.try_into().ok()?))
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_ne_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    /// A finite time (they are compared and subtracted without checks later).
+    fn time(&mut self) -> Option<f64> {
+        Some(f64::from_bits(self.u64()?)).filter(|t| t.is_finite())
+    }
+
+    /// A count of items of at least `size` bytes each: never more than what
+    /// is left could hold, so a damaged one cannot ask for huge buffers.
+    fn count(&mut self, size: usize) -> Option<usize> {
+        let n = self.u32()? as usize;
+        (n <= self.0.len() / size).then_some(n)
+    }
+
+    fn text(&mut self) -> Option<Box<str>> {
+        let n = self.count(1)?;
+        std::str::from_utf8(self.take(n)?).ok().map(Into::into)
+    }
+
+    fn ring(&mut self) -> Option<SampleRing> {
+        let n = self.u8()? as usize;
+        if n > MAX_SAMPLES {
+            return None;
+        }
+        let mut buf = Vec::with_capacity(n);
+        for _ in 0..n {
+            buf.push(CompactSample {
+                dt_ds: self.u32()?,
+                kib: self.u32()?,
+            });
+        }
+        // Only a ring of MAX_SAMPLES may be full; `push` grows shorter ones
+        // from these sizes.
+        let cap = [0, 4, 12, 32, 64, MAX_SAMPLES].into_iter().find(|&c| c >= n)?;
+        buf.reserve_exact(cap - n);
+        buf.resize(cap, CompactSample { dt_ds: 0, kib: 0 });
+        Some(SampleRing {
+            head: 0,
+            len: n as u8,
+            buf,
+        })
+    }
+}
+
+fn put_text(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u32).to_ne_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn put_ring(out: &mut Vec<u8>, ring: &SampleRing) {
+    out.push(ring.len);
+    for i in 0..ring.len() {
+        let s = ring.get(i);
+        out.extend_from_slice(&s.dt_ds.to_ne_bytes());
+        out.extend_from_slice(&s.kib.to_ne_bytes());
+    }
+}
+
+impl MrmInsightsStore {
+    pub fn encode_state(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(64 * 1024);
+        out.extend_from_slice(STATE_MAGIC);
+        out.push(self.base_time.is_some() as u8);
+        out.extend_from_slice(&self.base_time.unwrap_or(0.0).to_bits().to_ne_bytes());
+
+        out.extend_from_slice(&(self.pid_history.len() as u32).to_ne_bytes());
+        for (pid, h) in &self.pid_history {
+            out.extend_from_slice(&pid.to_ne_bytes());
+            put_text(&mut out, &h.name);
+            put_ring(&mut out, &h.ring);
+        }
+        out.extend_from_slice(&(self.group_history.len() as u32).to_ne_bytes());
+        for (key, g) in &self.group_history {
+            out.extend_from_slice(&g.last_seen.to_bits().to_ne_bytes());
+            put_text(&mut out, key);
+            put_ring(&mut out, &g.ring);
+        }
+        out.extend_from_slice(&(self.cpu_snaps.len() as u32).to_ne_bytes());
+        for snap in &self.cpu_snaps {
+            out.extend_from_slice(&snap.time.to_bits().to_ne_bytes());
+            out.extend_from_slice(&(snap.entries.len() as u32).to_ne_bytes());
+            for e in &snap.entries {
+                let (pid, cpu_ns) = (e.pid, e.cpu_ns);
+                out.extend_from_slice(&pid.to_ne_bytes());
+                out.extend_from_slice(&cpu_ns.to_ne_bytes());
+            }
+        }
+        out
+    }
+
+    /// The store `encode_state` wrote, or `None` for anything else.
+    pub fn decode_state(bytes: &[u8]) -> Option<Self> {
+        let mut r = StateReader(bytes);
+        if r.take(STATE_MAGIC.len())? != STATE_MAGIC {
+            return None;
+        }
+        let mut store = Self::new();
+        let has_base = r.u8()? == 1;
+        let base = r.time()?;
+        store.base_time = has_base.then_some(base);
+
+        for _ in 0..r.count(9)? {
+            let pid = r.u32()? as i32;
+            let name = r.text()?;
+            let ring = r.ring()?;
+            store.pid_history.insert(pid, PidHistory { name, ring });
+        }
+        for _ in 0..r.count(13)? {
+            let last_seen = r.time()?;
+            let key = r.text()?;
+            let ring = r.ring()?;
+            store.group_history.insert(key, GroupHistory { last_seen, ring });
+        }
+        for _ in 0..r.count(12)? {
+            let time = r.time()?;
+            let n = r.count(12)?;
+            let mut entries = Vec::with_capacity(n);
+            for _ in 0..n {
+                entries.push(CpuSnapEntry {
+                    pid: r.u32()? as i32,
+                    cpu_ns: r.u64()?,
+                });
+            }
+            // Searched by PID later.
+            entries.sort_unstable_by_key(|e| e.pid);
+            store.cpu_snaps.push_back(CpuSnap { time, entries });
+        }
+        r.0.is_empty().then_some(store)
+    }
+}
+
 pub unsafe fn free_leak_list(list: MrmLeakList) {
     if !list._opaque.is_null() {
         drop(Box::from_raw(list._opaque as *mut OwnedLeakList));

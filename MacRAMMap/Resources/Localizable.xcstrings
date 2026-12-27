@@ -89,22 +89,6 @@
         }
       }
     },
-    "%": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%"
-          }
-        }
-      }
-    },
     "%@ / %@ đang dùng.": {
       "localizations": {
         "en": {
@@ -2357,6 +2341,22 @@
         }
       }
     },
+    "Cho phép": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép"
+          }
+        }
+      }
+    },
     "Chung": {
       "localizations": {
         "en": {
@@ -3429,6 +3429,38 @@
         }
       }
     },
+    "Dọn RAM không cần nhập mật khẩu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean RAM without a password"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dọn RAM không cần nhập mật khẩu"
+          }
+        }
+      }
+    },
+    "Dọn RAM mà không cần nhập mật khẩu?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean RAM without typing a password?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dọn RAM mà không cần nhập mật khẩu?"
+          }
+        }
+      }
+    },
     "Dọn RAM nhanh": {
       "localizations": {
         "en": {
@@ -3473,22 +3505,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dọn RAM thất bại (mã lỗi %d): %@"
-          }
-        }
-      }
-    },
-    "Dọn RAM thất bại: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cleaning RAM failed: %@"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dọn RAM thất bại: %@"
           }
         }
       }
@@ -3569,22 +3585,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Firmware và phần cứng giữ riêng từ lúc khởi động. macOS không dùng được phần này."
-          }
-        }
-      }
-    },
-    "GB": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GB"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GB"
           }
         }
       }
@@ -3793,22 +3793,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Giảm nhiều nhất: "
-          }
-        }
-      }
-    },
-    "Giờ": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Time"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Giờ"
           }
         }
       }
@@ -4893,22 +4877,6 @@
         }
       }
     },
-    "Loại": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kind"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loại"
-          }
-        }
-      }
-    },
     "Làm mới": {
       "localizations": {
         "en": {
@@ -5097,6 +5065,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "MacRAMMap"
+          }
+        }
+      }
+    },
+    "MacRAMMap cần quyền quản trị để dọn RAM.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacRAMMap needs administrator rights to clean RAM."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacRAMMap cần quyền quản trị để dọn RAM."
           }
         }
       }
@@ -5789,6 +5773,38 @@
         }
       }
     },
+    "Nhập mật khẩu lần này để từ nay MacRAMMap dọn RAM mà không hỏi lại.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the password this once, and MacRAMMap will clean RAM without asking from now on."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập mật khẩu lần này để từ nay MacRAMMap dọn RAM mà không hỏi lại."
+          }
+        }
+      }
+    },
+    "Nhập mật khẩu để xoá quyền dọn RAM không cần mật khẩu của MacRAMMap.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the password to remove MacRAMMap's permission to clean RAM without one."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập mật khẩu để xoá quyền dọn RAM không cần mật khẩu của MacRAMMap."
+          }
+        }
+      }
+    },
     "Những thứ thường làm Mac chậm, kiểm tra trên số liệu thật": {
       "localizations": {
         "en": {
@@ -6201,22 +6217,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quản lý dung lượng"
-          }
-        }
-      }
-    },
-    "RAM": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "RAM"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "RAM"
           }
         }
       }
@@ -8017,22 +8017,6 @@
         }
       }
     },
-    "Thời gian": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Time"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thời gian"
-          }
-        }
-      }
-    },
     "Thời gian CPU": {
       "localizations": {
         "en": {
@@ -8337,22 +8321,6 @@
         }
       }
     },
-    "Trang/giây": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages/s"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trang/giây"
-          }
-        }
-      }
-    },
     "Trao đổi với driver": {
       "localizations": {
         "en": {
@@ -8429,22 +8397,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Trước"
-          }
-        }
-      }
-    },
-    "Trạng thái": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Status"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trạng thái"
           }
         }
       }
@@ -8909,22 +8861,6 @@
         }
       }
     },
-    "Từ": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "From"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Từ"
-          }
-        }
-      }
-    },
     "Từ lúc khởi động: %@": {
       "localizations": {
         "en": {
@@ -9081,6 +9017,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vẫn dọn RAM?"
+          }
+        }
+      }
+    },
+    "Vẫn hỏi mật khẩu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Asking"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vẫn hỏi mật khẩu"
           }
         }
       }
@@ -9421,6 +9373,38 @@
         }
       }
     },
+    "macOS chỉ cho quản trị viên dọn RAM nên lần nào cũng hỏi mật khẩu. Nếu cho phép, bạn nhập mật khẩu thêm một lần, từ lần sau MacRAMMap dọn ngay.\n\nKhi đó mọi chương trình trong tài khoản của bạn chạy được các lệnh dọn RAM của macOS mà không bị hỏi, ngoài ra không thêm quyền nào. Đổi lại lúc nào cũng được trong Cài đặt → Nâng cao.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS only lets administrators clean RAM, so it asks for a password every time. If you allow this, you type the password once more, and after that MacRAMMap cleans right away.\n\nAny program in your account can then run macOS's commands for cleaning RAM without being asked, and nothing else. You can change it at any time in Settings → Advanced."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS chỉ cho quản trị viên dọn RAM nên lần nào cũng hỏi mật khẩu. Nếu cho phép, bạn nhập mật khẩu thêm một lần, từ lần sau MacRAMMap dọn ngay.\n\nKhi đó mọi chương trình trong tài khoản của bạn chạy được các lệnh dọn RAM của macOS mà không bị hỏi, ngoài ra không thêm quyền nào. Đổi lại lúc nào cũng được trong Cài đặt → Nâng cao."
+          }
+        }
+      }
+    },
+    "macOS chỉ cho quản trị viên dọn RAM. Bật lên thì bạn nhập mật khẩu một lần; sau đó tài khoản này chạy được đúng các lệnh dọn RAM của macOS mà không bị hỏi, không thêm quyền nào khác. Tắt đi là xoá quyền này.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS only lets administrators clean RAM. When you turn this on you type the password once; after that this account can run exactly macOS's commands for cleaning RAM without being asked, and nothing else. Turning it off removes the permission."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS chỉ cho quản trị viên dọn RAM. Bật lên thì bạn nhập mật khẩu một lần; sau đó tài khoản này chạy được đúng các lệnh dọn RAM của macOS mà không bị hỏi, không thêm quyền nào khác. Tắt đi là xoá quyền này."
+          }
+        }
+      }
+    },
     "macOS cần bạn cho phép trong Cài đặt hệ thống.": {
       "localizations": {
         "en": {
@@ -9513,6 +9497,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "macOS không cho ứng dụng thường đọc RAM của tiến trình hệ thống (root, WindowServer…), và bạn cũng không thể thoát chúng. Phần RAM đó vẫn được tính trong Tổng quan."
+          }
+        }
+      }
+    },
+    "macOS không lưu được quyền này nên lần dọn sau vẫn cần mật khẩu.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS could not save this permission, so the next clean will need a password again."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS không lưu được quyền này nên lần dọn sau vẫn cần mật khẩu."
           }
         }
       }
@@ -10369,22 +10369,6 @@
         }
       }
     },
-    "Đoạn": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Segment"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đoạn"
-          }
-        }
-      }
-    },
     "Đây là chính MacRAMMap": {
       "localizations": {
         "en": {
@@ -10801,22 +10785,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Đầy đủ"
-          }
-        }
-      }
-    },
-    "Đến": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đến"
           }
         }
       }

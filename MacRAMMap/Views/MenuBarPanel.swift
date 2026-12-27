@@ -15,6 +15,7 @@ import AppKit
 
 struct MenuBarLabel: View {
     let viewModel: MemoryMonitorViewModel
+    @Environment(\.openWindow) private var openWindow
 
     // Reads only menuBarStatus, which changes when the shown text or icon
     // does, so the status item is not redrawn every 5 s for the same text.
@@ -33,6 +34,7 @@ struct MenuBarLabel: View {
                     .monospacedDigit()
             }
         }
+        .onAppear { viewModel.openMainWindow = { openWindow(id: "main") } }
     }
 }
 

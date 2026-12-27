@@ -62,10 +62,12 @@ struct ContentView: View {
         // No tearDown on disappear: the menu bar icon and alerts keep running
         // after the window is closed.
         .onChange(of: screen) {
+            viewModel.currentScreen = screen
             // Give back the memory of the page just left.
             viewModel.scheduleMemoryTrim()
         }
-        .onChange(of: viewModel.requestedScreen) {
+        // `initial`: the click may be what opens the window.
+        .onChange(of: viewModel.requestedScreen, initial: true) {
             // A notification was clicked: show the screen it is about.
             if let requested = viewModel.requestedScreen {
                 screen = requested

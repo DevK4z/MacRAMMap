@@ -3,8 +3,7 @@
 //  MacRAMMap
 //
 //  RAM in use over the last 24 hours as one small area chart, on Tổng quan.
-//  Drawn directly: loading Swift Charts for a single line on the first
-//  screen would cost several MB. The detailed charts are on Hiệu năng.
+//  The detailed charts are on Hiệu năng.
 //
 
 import SwiftUI
@@ -57,56 +56,24 @@ struct HistoryStrip: View {
     // MARK: Chart
 
     private func chart(_ bins: [HistoryBin], domain: ClosedRange<Date>, total: UInt64, pointed: HistoryBin?) -> some View {
-        GeometryReader { geo in
-            Canvas { context, size in
-                let span = max(domain.upperBound.timeIntervalSince(domain.lowerBound), 1)
-                func point(_ bin: HistoryBin) -> CGPoint {
-                    let x = bin.middle.timeIntervalSince(domain.lowerBound) / span
-                    let y = 1 - min(Double(bin.usedBytes) / Double(max(total, 1)), 1)
-                    return CGPoint(x: x * size.width, y: 1 + y * (size.height - 2))
-                }
+        func level(_ bin: HistoryBin) -> Double { min(Double(bin.usedBytes) / Double(max(total, 1)), 1) }
 
-                var grid = Path()
-                for fraction in [0.0, 0.5, 1.0] {
-                    let y = 0.5 + fraction * (size.height - 1)
-                    grid.move(to: CGPoint(x: 0, y: y))
-                    grid.addLine(to: CGPoint(x: size.width, y: y))
-                }
-                context.stroke(grid, with: .color(Theme.hairline), lineWidth: 1)
-
-                // One line per stretch without a gap (sleep, app not running).
-                var start = bins.startIndex
-                while start < bins.endIndex {
-                    var end = start
-                    while end < bins.endIndex, bins[end].segment == bins[start].segment { end += 1 }
-                    let points = bins[start..<end].map(point)
-                    start = end
-                    guard let first = points.first, let last = points.last else { continue }
-                    guard points.count > 1 else {
-                        context.fill(Path(ellipseIn: CGRect(x: first.x - 1.5, y: first.y - 1.5, width: 3, height: 3)),
-                                     with: .color(MemoryColors.appMemory))
-                        continue
-                    }
-                    var line = Path()
-                    line.addLines(points)
-                    var area = line
-                    area.addLine(to: CGPoint(x: last.x, y: size.height))
-                    area.addLine(to: CGPoint(x: first.x, y: size.height))
-                    area.closeSubpath()
-                    context.fill(area, with: .color(MemoryColors.appMemory.opacity(0.16)))
-                    context.stroke(line, with: .color(MemoryColors.appMemory),
-                                   style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                }
-
+        return GeometryReader { geo in
+            ZStack {
+                PlotGrid(rows: [0, 0.5, 1]).stroke(Theme.hairline, lineWidth: 1)
+                PlotLineView(line: PlotLine(id: "ram", color: MemoryColors.appMemory,
+                                            runs: bins.plotRuns(in: domain, value: level), fillOpacity: 0.16))
                 if let pointed {
-                    let spot = point(pointed)
-                    var guide = Path()
-                    guide.move(to: CGPoint(x: spot.x, y: 0))
-                    guide.addLine(to: CGPoint(x: spot.x, y: size.height))
-                    context.stroke(guide, with: .color(.primary.opacity(0.35)), lineWidth: 1)
-                    let dot = CGRect(x: spot.x - 4, y: spot.y - 4, width: 8, height: 8)
-                    context.fill(Path(ellipseIn: dot.insetBy(dx: -2, dy: -2)), with: .color(Theme.page))
-                    context.fill(Path(ellipseIn: dot), with: .color(MemoryColors.appMemory))
+                    let x = domain.position(of: pointed.middle) * geo.size.width
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.35))
+                        .frame(width: 1)
+                        .position(x: x, y: geo.size.height / 2)
+                    Circle()
+                        .fill(MemoryColors.appMemory)
+                        .frame(width: 8, height: 8)
+                        .background(Circle().fill(Theme.page).padding(-2))
+                        .position(x: x, y: (1 - level(pointed)) * geo.size.height)
                 }
             }
             .contentShape(Rectangle())

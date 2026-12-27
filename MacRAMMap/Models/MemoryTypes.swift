@@ -74,7 +74,7 @@ struct SystemMemorySnapshot: Sendable, Codable, Identifiable {
 
     // ── Pressure ───────────────────────────────────────────────────────────
 
-    let pressureLevel: MemoryPressureLevel
+    var pressureLevel: MemoryPressureLevel
 
     // ── CPU ────────────────────────────────────────────────────────────────
 

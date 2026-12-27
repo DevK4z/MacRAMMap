@@ -10,7 +10,6 @@
 //
 
 import SwiftUI
-import Charts
 import AppKit
 
 struct ProcessInspectorView: View {
@@ -267,34 +266,18 @@ struct ProcessInspectorView: View {
         let color = viewModel.isLeakSuspect(process) ? Color.orange : MemoryColors.appMemory
         let scale = HistoryAxis(history: history)
         // From zero: a zoomed axis would make small changes look dramatic.
-        return Chart(history) { point in
-            AreaMark(x: .value(String(localized: "Giờ"), point.time), y: .value("RAM", scale.units(point.bytes)))
-                .foregroundStyle(color.opacity(0.18))
-                .interpolationMethod(.monotone)
-            LineMark(x: .value(String(localized: "Giờ"), point.time), y: .value("RAM", scale.units(point.bytes)))
-                .foregroundStyle(color)
-                .lineStyle(StrokeStyle(lineWidth: 1.5))
-                .interpolationMethod(.monotone)
-        }
-        .chartYScale(domain: 0...scale.top)
-        .chartXScale(domain: scale.start...scale.end)
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: scale.valueTicks) { value in
-                AxisGridLine()
-                AxisValueLabel {
-                    if let units = value.as(Double.self) {
-                        Text(verbatim: scale.label(units))
-                    }
-                }
-            }
-        }
-        .chartXAxis {
-            AxisMarks(values: scale.timeTicks) { _ in
-                AxisGridLine()
-                AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-            }
-        }
-        .frame(height: 96)
+        let domain = scale.start...scale.end
+        return PlotView(
+            title: String(localized: "RAM theo thời gian"),
+            lines: [PlotLine(id: "ram", color: color, runs: [history.map {
+                CGPoint(x: domain.position(of: $0.time), y: scale.units($0.bytes) / scale.top)
+            }], fillOpacity: 0.18, width: 1.5)],
+            xTicks: scale.timeTicks.map {
+                PlotTick(position: domain.position(of: $0), label: DisplayFormat.hourMinute($0))
+            },
+            yTicks: scale.valueTicks.map { PlotTick(position: $0 / scale.top, label: scale.label($0)) },
+            height: 78
+        )
     }
 
     /// "Tăng 1,2 GB trong 40 phút qua (thấp nhất …, cao nhất …)."
@@ -516,12 +499,8 @@ private struct HistoryAxis {
 
         // Headroom so the peak never touches the top edge.
         top = max(peak / divisor * 1.15, 0.1)
-        let step = Self.niceStep(top / 3)
-        valueTicks = Array(stride(from: 0, through: top, by: step))
-        decimals = (0...3).first { d in
-            let scaled = step * pow(10, Double(d))
-            return abs(scaled - scaled.rounded()) < 1e-6
-        } ?? 2
+        valueTicks = PlotScale.ticks(upTo: top, count: 3)
+        decimals = PlotScale.decimals(for: valueTicks.count > 1 ? valueTicks[1] : 1)
 
         start = history.first?.time ?? Date()
         end = max(history.last?.time ?? start, start.addingTimeInterval(60))
@@ -534,15 +513,6 @@ private struct HistoryAxis {
 
     func label(_ units: Double) -> String {
         units <= 0 ? "0" : "\(ByteFormatter.number(units, decimals: decimals)) \(unit)"
-    }
-
-    /// The smallest of 1, 2, 2.5, 5 × 10ⁿ that is at least `raw`.
-    private static func niceStep(_ raw: Double) -> Double {
-        guard raw > 0 else { return 1 }
-        let magnitude = pow(10, floor(log10(raw)))
-        let normalized = raw / magnitude
-        let nice = [1, 2, 2.5, 5, 10].first { $0 >= normalized - 1e-9 } ?? 10
-        return nice * magnitude
     }
 
     /// Whole-minute marks (every 1, 2, 5 … 60 minutes) at most ~3 across, kept

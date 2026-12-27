@@ -52,6 +52,7 @@ final class FloatingMenuPanel: NSObject, NSWindowDelegate {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
         panel.hidesOnDeactivate = false      // shown while another app is active
         panel.level = .statusBar
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]

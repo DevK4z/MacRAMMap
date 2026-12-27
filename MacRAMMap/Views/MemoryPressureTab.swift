@@ -7,25 +7,15 @@
 //
 
 import SwiftUI
-import Charts
 
 struct MemoryPressureTab: View {
     let viewModel: MemoryMonitorViewModel
 
-    private struct RatePoint: Identifiable {
-        let id: Int64
-        let timestamp: Date
-        let series: String
-        let value: Double
-
-        init(timestamp: Date, seriesIndex: Int, series: String, value: Double) {
-            // Deterministic ID lets Swift Charts diff marks in-place instead of
-            // tearing down and reallocating the chart tree every poll.
-            self.id = (Int64(timestamp.timeIntervalSinceReferenceDate * 1000) << 3) | Int64(seriesIndex & 7)
-            self.timestamp = timestamp
-            self.series = series
-            self.value = value
-        }
+    /// One line of the charts: a counter's rate over the live samples.
+    private struct RateSeries {
+        let name: String
+        let color: Color
+        let value: KeyPath<VMActivitySample, Double> & Sendable
     }
 
     var body: some View {
@@ -142,57 +132,28 @@ struct MemoryPressureTab: View {
     // MARK: - Charts
 
     private var pagingChart: some View {
-        let sRead = String(localized: "Đọc trang")
-        let sWrite = String(localized: "Ghi trang")
-        let sSwapIn = String(localized: "Swap vào")
-        let sSwapOut = String(localized: "Swap ra")
-        var points: [RatePoint] = []
-        points.reserveCapacity(viewModel.activityHistory.count * 4)
-        for sample in viewModel.activityHistory {
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 0, series: sRead, value: sample.pageinsPerSecond))
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 1, series: sWrite, value: sample.pageoutsPerSecond))
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 2, series: sSwapIn, value: sample.swapinsPerSecond))
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 3, series: sSwapOut, value: sample.swapoutsPerSecond))
-        }
-        return chartCard(
-            title: String(localized: "Phân trang & swap"),
-            points: points,
-            colors: [
-                sRead: MemoryColors.pageins,
-                sWrite: MemoryColors.pageouts,
-                sSwapIn: MemoryColors.swapins,
-                sSwapOut: MemoryColors.swapouts,
-            ]
-        )
+        chartCard(title: String(localized: "Phân trang & swap"), series: [
+            RateSeries(name: String(localized: "Đọc trang"), color: MemoryColors.pageins, value: \.pageinsPerSecond),
+            RateSeries(name: String(localized: "Ghi trang"), color: MemoryColors.pageouts, value: \.pageoutsPerSecond),
+            RateSeries(name: String(localized: "Swap vào"), color: MemoryColors.swapins, value: \.swapinsPerSecond),
+            RateSeries(name: String(localized: "Swap ra"), color: MemoryColors.swapouts, value: \.swapoutsPerSecond),
+        ])
     }
 
     private var compressionChart: some View {
-        let sComp = String(localized: "Nén")
-        let sDecomp = String(localized: "Giải nén")
-        let sZero = String(localized: "Cấp phát mới")
-        var points: [RatePoint] = []
-        points.reserveCapacity(viewModel.activityHistory.count * 3)
-        for sample in viewModel.activityHistory {
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 4, series: sComp, value: sample.compressionsPerSecond))
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 5, series: sDecomp, value: sample.decompressionsPerSecond))
-            points.append(RatePoint(timestamp: sample.timestamp, seriesIndex: 6, series: sZero, value: sample.zeroFillsPerSecond))
-        }
-        return chartCard(
-            title: String(localized: "Nén & cấp phát bộ nhớ"),
-            points: points,
-            colors: [
-                sComp: MemoryColors.compress,
-                sDecomp: MemoryColors.decompress,
-                sZero: MemoryColors.zeroFills,
-            ]
-        )
+        chartCard(title: String(localized: "Nén & cấp phát bộ nhớ"), series: [
+            RateSeries(name: String(localized: "Nén"), color: MemoryColors.compress, value: \.compressionsPerSecond),
+            RateSeries(name: String(localized: "Giải nén"), color: MemoryColors.decompress, value: \.decompressionsPerSecond),
+            RateSeries(name: String(localized: "Cấp phát mới"), color: MemoryColors.zeroFills, value: \.zeroFillsPerSecond),
+        ])
     }
 
-    private func chartCard(title: String, points: [RatePoint], colors: KeyValuePairs<String, Color>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func chartCard(title: String, series: [RateSeries]) -> some View {
+        let samples = viewModel.activityHistory
+        return VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: title, subtitle: String(localized: "Số trang mỗi giây"))
 
-            if points.isEmpty {
+            if samples.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "waveform.path.ecg")
                         .font(.title)
@@ -203,20 +164,37 @@ struct MemoryPressureTab: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 190)
             } else {
-                Chart(points) { pt in
-                    LineMark(
-                        x: .value(String(localized: "Thời gian"), pt.timestamp),
-                        y: .value(String(localized: "Trang/giây"), pt.value)
-                    )
-                    .foregroundStyle(by: .value(String(localized: "Loại"), pt.series))
-                    .interpolationMethod(.monotone)
+                plot(title: title, series: series, samples: samples)
+                HStack(spacing: 14) {
+                    ForEach(series, id: \.name) { line in PlotLegend(title: line.name, color: line.color) }
                 }
-                .chartForegroundStyleScale(colors)
-                .chartLegend(position: .bottom, alignment: .leading)
-                .frame(height: 190)
             }
         }
         .card()
+    }
+
+    private func plot(title: String, series: [RateSeries], samples: [VMActivitySample]) -> some View {
+        let start = samples.first?.timestamp ?? .now
+        let domain = start...max(samples.last?.timestamp ?? start, start.addingTimeInterval(1))
+        let peak = series.map { line in samples.map { $0[keyPath: line.value] }.max() ?? 0 }.max() ?? 0
+        // Headroom so the peak never touches the top edge.
+        let top = max(peak * 1.08, 4)
+        return PlotView(
+            title: title,
+            lines: series.map { line in
+                PlotLine(id: line.name, color: line.color, runs: [samples.map {
+                    CGPoint(x: domain.position(of: $0.timestamp), y: $0[keyPath: line.value] / top)
+                }])
+            },
+            xTicks: [0.02, 0.5, 0.98].map {
+                PlotTick(position: $0, label: DisplayFormat.time(start.addingTimeInterval(
+                    domain.upperBound.timeIntervalSince(start) * $0)))
+            },
+            yTicks: PlotScale.ticks(upTo: top, count: 4).map {
+                PlotTick(position: $0 / top, label: ByteFormatter.integer(UInt64($0.rounded())))
+            },
+            height: 160
+        )
     }
 
     // MARK: - Counters & Events

@@ -8,10 +8,8 @@
 //    • Simulate Memory Pressure Warning / Critical (/usr/bin/memory_pressure -S)
 //    • Smart Clean All (Pressure Warning + Purge + malloc_zone_pressure_relief)
 //
-//  Privilege strategy:
-//    1. If already running as root (geteuid() == 0), execute directly.
-//    2. Else invoke via macOS native admin authentication dialog (osascript
-//       with administrator privileges / Touch ID), using fixed literal commands.
+//  All of them need root: see CleanPermission for how they get it, with a
+//  password each time or, once the user allows it, without.
 //
 
 import Foundation
@@ -62,20 +60,18 @@ enum MemoryCleanAction: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Fixed shell command executed with root privileges.
-    /// Never interpolates user input.
-    fileprivate var privilegedShellCommand: String {
+    /// What it runs as root, in this order.
+    var commands: [RootCommand] {
         switch self {
-        case .cleanAll:
-            "/usr/bin/memory_pressure -S -l warn -s 2 >/dev/null 2>&1; /usr/sbin/purge"
-        case .purgeFileCache:
-            "/usr/sbin/purge"
-        case .simulatePressureWarning:
-            "/usr/bin/memory_pressure -S -l warn -s 3 >/dev/null 2>&1"
-        case .simulatePressureCritical:
-            "/usr/bin/memory_pressure -S -l critical -s 2 >/dev/null 2>&1"
+        case .cleanAll:                 [.warnApps, .purge]
+        case .purgeFileCache:           [.purge]
+        case .simulatePressureWarning:  [.warnApps]
+        case .simulatePressureCritical: [.pressApps]
         }
     }
+
+    /// macOS reports a shortage of RAM while it runs that is not real.
+    var simulatesPressure: Bool { commands != [.purge] }
 }
 
 // MARK: - Clean Result
@@ -116,9 +112,11 @@ struct MemoryCleanResult: Identifiable, Sendable {
 
 // MARK: - Errors
 
-enum MemoryCleanError: LocalizedError {
+enum MemoryCleanError: LocalizedError, Equatable {
     case cancelledByUser
     case executionFailed(Int32, String)
+    /// The password was right, but macOS does not use the saved rule.
+    case permissionNotSaved
 
     var errorDescription: String? {
         switch self {
@@ -128,6 +126,8 @@ enum MemoryCleanError: LocalizedError {
             stderr.isEmpty
                 ? String(localized: "Dọn RAM thất bại (mã lỗi \(status)).")
                 : String(localized: "Dọn RAM thất bại (mã lỗi \(status)): \(stderr)")
+        case .permissionNotSaved:
+            String(localized: "macOS không lưu được quyền này nên lần dọn sau vẫn cần mật khẩu.")
         }
     }
 }
@@ -138,7 +138,7 @@ actor MemoryCleaner {
 
     /// Execute the requested memory clean action off the main thread,
     /// capturing before/after snapshots to report exact reclaimed bytes.
-    static func execute(_ action: MemoryCleanAction) async throws -> MemoryCleanResult {
+    static func execute(_ action: MemoryCleanAction, access: CleanPermission.Access) async throws -> MemoryCleanResult {
         try await Task.detached(priority: .userInitiated) {
             let start = Date()
             let before = try SystemMemoryCollector.captureSnapshot()
@@ -146,7 +146,7 @@ actor MemoryCleaner {
             // Release MacRAMMap's own malloc zone pressure first (no root needed)
             malloc_zone_pressure_relief(nil, 0)
 
-            try runPrivilegedCommand(action.privilegedShellCommand)
+            try CleanPermission.system.run(action.commands, access: access)
 
             // Give the kernel a short beat to finish accounting purged pages
             try await Task.sleep(for: .milliseconds(350))
@@ -162,43 +162,10 @@ actor MemoryCleaner {
         }.value
     }
 
-    // MARK: - Privilege Execution
-
-    private static func runPrivilegedCommand(_ command: String) throws {
-        if geteuid() == 0 {
-            try runProcess(executable: "/bin/sh", arguments: ["-c", command])
-            return
-        }
-
-        // Prompt with native macOS Touch ID / Administrator dialog via osascript.
-        // Command strings are compile-time constants from MemoryCleanAction.
-        let appleScriptSource = "do shell script \"\(command)\" with administrator privileges"
-        do {
-            try runProcess(executable: "/usr/bin/osascript", arguments: ["-e", appleScriptSource])
-        } catch MemoryCleanError.executionFailed(_, let detail)
-            where detail.localizedCaseInsensitiveContains("User canceled")
-               || detail.localizedCaseInsensitiveContains("-128") {
-            throw MemoryCleanError.cancelledByUser
-        }
-    }
-
-    private static func runProcess(executable: String, arguments: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-
-        let stderrPipe = Pipe()
-        process.standardError = stderrPipe
-        process.standardOutput = FileHandle.nullDevice
-
-        try process.run()
-        process.waitUntilExit()
-
-        guard process.terminationStatus == 0 else {
-            let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            let errText = String(data: errData, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            throw MemoryCleanError.executionFailed(process.terminationStatus, errText)
-        }
+    /// Cài đặt → "Dọn RAM không cần nhập mật khẩu".
+    static func setPermission(_ allowed: Bool) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            if allowed { try CleanPermission.system.grant() } else { try CleanPermission.system.revoke() }
+        }.value
     }
 }

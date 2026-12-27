@@ -13,7 +13,6 @@
 //
 
 import SwiftUI
-import Charts
 
 struct OverviewTab: View {
     let viewModel: MemoryMonitorViewModel
@@ -327,20 +326,25 @@ private struct OverviewTechnicalCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Trạng thái trang bộ nhớ")
                 .font(.subheadline.weight(.semibold))
-            Chart(slices) { slice in
-                BarMark(
-                    x: .value("GB", Double(slice.bytes) / 1_073_741_824.0),
-                    y: .value(String(localized: "Nhóm"), "RAM")
-                )
-                .foregroundStyle(by: .value(String(localized: "Trạng thái"), slice.name))
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    ForEach(slices) { slice in
+                        Rectangle()
+                            .fill(slice.color)
+                            .frame(width: max(1, (geo.size.width - 2 * CGFloat(slices.count - 1))
+                                              * Double(slice.bytes) / Double(max(total, 1))))
+                    }
+                }
             }
-            .chartForegroundStyleScale(domain: slices.map(\.name), range: slices.map(\.color))
-            .chartXScale(domain: 0...max(1.0, Double(total) / 1_073_741_824.0))
-            .chartXAxisLabel("GB")
-            .chartYAxis(.hidden)
-            .chartLegend(position: .bottom, alignment: .leading, spacing: 10)
-            .frame(height: 90)
+            .frame(height: 26)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            FlowRow(spacing: 14) {
+                ForEach(slices) { slice in PlotLegend(title: slice.name, color: slice.color) }
+            }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Trạng thái trang bộ nhớ"))
+        .accessibilityValue(Text(verbatim: slices.map { "\($0.name) \(ByteFormatter.format($0.bytes))" }.joined(separator: ", ")))
     }
 
     /// The two exact breakdowns, side by side when there is room.

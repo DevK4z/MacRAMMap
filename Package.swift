@@ -33,7 +33,6 @@ let package = Package(
                 "Views",
                 "Core/MemoryMonitorViewModel.swift",
                 "Core/MemoryAlertNotifier.swift",
-                "Core/MemoryCleaner.swift",
                 "Utilities/AppNotifications.swift",
             ],
             sources: [

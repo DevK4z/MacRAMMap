@@ -163,6 +163,30 @@ final class MemoryInsightsEngine {
         }
     }
 
+    // MARK: - Hand-over (see BackgroundRelaunch)
+
+    func handover() -> [String: Any] {
+        let buffer = mrm_rs_insights_encode(store)
+        defer { mrm_rs_free_bytes(buffer) }
+        var state: [String: Any] = [
+            "store": buffer.data.map { Data(bytes: $0, count: buffer.len) } ?? Data(),
+            "lastActivation": Dictionary(uniqueKeysWithValues: lastActivation.map { (String($0.key), $0.value) }),
+        ]
+        if let inUsePID { state["inUsePID"] = Int(inUsePID) }
+        return state
+    }
+
+    func resume(from state: [String: Any]) {
+        if let saved = state["store"] as? Data {
+            _ = saved.withUnsafeBytes { mrm_rs_insights_restore(store, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+        }
+        for (pid, date) in state["lastActivation"] as? [String: Date] ?? [:] {
+            // Newer here: the app in front right now.
+            if let pid = Int32(pid), lastActivation[pid] == nil { lastActivation[pid] = date }
+        }
+        if inUsePID == nil { inUsePID = (state["inUsePID"] as? Int).map { Int32(truncatingIfNeeded: $0) } }
+    }
+
     // MARK: - Ingest
 
     /// Feed a fresh, ungrouped process list. `blockReason` says which groups

@@ -186,6 +186,42 @@ final class MemoryAlertNotifier {
         center.add(request) { _ in }
     }
 
+    // MARK: - Hand-over (see BackgroundRelaunch)
+
+    /// What was reported already and when, so that the copy taking over does
+    /// not report it again.
+    func handover() -> [String: Any] {
+        func byName<Value>(_ values: [Int32: Value]) -> [String: Value] {
+            Dictionary(uniqueKeysWithValues: values.map { (String($0.key), $0.value) })
+        }
+        return [
+            "pressureLevel": lastPressureLevel.rawValue,
+            "pressure": lastPressureAlert,
+            "swap": lastSwapAlert,
+            "swapTimes": swapHistory.map(\.time),
+            "swapBytes": swapHistory.map { Int(clamping: $0.bytes) },
+            "leaks": notifiedLeakPIDs.map(Int.init),
+            "hogs": byName(lastHogAlert),
+            "disk": lastDiskAlert,
+            "limits": lastLimitAlert,
+        ]
+    }
+
+    func resume(from state: [String: Any]) {
+        if let level = (state["pressureLevel"] as? Int).flatMap(MemoryPressureLevel.init(rawValue:)) { lastPressureLevel = level }
+        if let date = state["pressure"] as? Date { lastPressureAlert = date }
+        if let date = state["swap"] as? Date { lastSwapAlert = date }
+        if let times = state["swapTimes"] as? [Date], let bytes = state["swapBytes"] as? [Int] {
+            swapHistory = zip(times, bytes).map { ($0, UInt64(clamping: $1)) }
+        }
+        if let pids = state["leaks"] as? [Int] { notifiedLeakPIDs = Set(pids.map { Int32(truncatingIfNeeded: $0) }) }
+        for (pid, date) in state["hogs"] as? [String: Date] ?? [:] {
+            if let pid = Int32(pid) { lastHogAlert[pid] = date }
+        }
+        if let date = state["disk"] as? Date { lastDiskAlert = date }
+        if let dates = state["limits"] as? [String: Date] { lastLimitAlert = dates }
+    }
+
     // MARK: - Evaluation
 
     func evaluate(

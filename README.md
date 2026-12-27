@@ -20,6 +20,10 @@
 - **Thoát ứng dụng nền**: xem danh sách ứng dụng đang mở mà bạn không dùng, rồi thoát tất cả trong một lần bấm.
 - **Danh sách bỏ qua**: ứng dụng trong danh sách không bị gợi ý thoát hay cảnh báo.
 
+**Dọn RAM**
+- Dọn bộ nhớ đệm từ thanh công cụ, bảng trên thanh menu hoặc phím tắt.
+- **Không phải nhập mật khẩu mỗi lần**: lần dọn đầu tiên, MacRAMMap hỏi bạn có muốn cho phép không; nếu có, nhập mật khẩu một lần. Bật hoặc tắt trong Cài đặt → Nâng cao.
+
 **Snapshot**
 - Lưu bộ nhớ lúc này thành tệp `.macrammap` (⌘S), mở lại để **so sánh** với hiện tại hoặc với snapshot khác (⌘O): chênh lệch tổng và theo từng ứng dụng.
 - Xuất danh sách tiến trình ra **CSV**.
@@ -43,6 +47,13 @@ brew install --cask macrammap
 `xattr -dr com.apple.quarantine /Applications/MacRAMMap.app`.
 
 **Cập nhật:** Cài đặt → Cập nhật → *Kiểm tra cập nhật…*, hoặc bật kiểm tra tự động (tắt sẵn, tối đa một lần mỗi 24 giờ). Ứng dụng chỉ hỏi GitHub bản phát hành mới nhất, không gửi dữ liệu về máy của bạn và không tự cài đặt.
+
+## Dọn RAM không cần mật khẩu
+
+macOS chỉ cho root xoá bộ nhớ đệm tệp (`purge`) và báo ứng dụng nhả bộ nhớ đệm (`memory_pressure -S`). Khi bạn cho phép, MacRAMMap ghi một quy tắc cho `sudo` vào `/etc/sudoers.d/macrammap-<uid>`: tài khoản của bạn, tức là mọi chương trình chạy trong đó, chạy được đúng các lệnh ấy với tham số cố định mà không cần mật khẩu, và xoá được chính quy tắc này. `/etc/sudoers` không bị sửa.
+
+Tắt công tắc trong Cài đặt → Nâng cao là xoá quy tắc. Nếu đã gỡ ứng dụng, xoá bằng tay:
+`sudo rm -f /etc/sudoers.d/macrammap-$(id -u)` (`brew uninstall --zap macrammap` cũng xoá).
 
 ## Dòng lệnh
 

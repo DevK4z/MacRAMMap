@@ -19,10 +19,11 @@ cask "macrammap" do
 
   uninstall quit: "com.macrammap.app"
 
-  zap trash: [
-    "~/Library/Application Support/com.macrammap.app",
-    "~/Library/Preferences/com.macrammap.app.plist",
-  ]
+  zap delete: "/private/etc/sudoers.d/macrammap-*",
+      trash:  [
+        "~/Library/Application Support/com.macrammap.app",
+        "~/Library/Preferences/com.macrammap.app.plist",
+      ]
 
   caveats <<~EOS
     MacRAMMap is not notarized by Apple, so macOS blocks it the first time.

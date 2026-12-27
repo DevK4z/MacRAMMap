@@ -23,28 +23,24 @@ struct MemoryMapView: View {
     var body: some View {
         GeometryReader { geo in
             let column = columnWidth(in: geo.size.width)
-            // One drawing for all cells: a view for each would be 150–200 views.
-            Canvas { context, _ in
-                var index = 0
-                for (slice, count) in zip(slices, layout.counts) {
-                    guard count > 0 else { continue }
-                    var path = Path()
-                    let inset: CGFloat = slice.isEmpty ? 0.5 : 0
-                    for cell in index..<(index + count) {
-                        let rect = CGRect(x: CGFloat(cell / layout.rows) * (column + gap),
-                                          y: CGFloat(cell % layout.rows) * (cellHeight + gap),
-                                          width: column, height: cellHeight).insetBy(dx: inset, dy: inset)
-                        path.addRoundedRect(in: rect, cornerSize: CGSize(width: cellRadius, height: cellRadius), style: .continuous)
+            // One shape per kind of memory: a view for each cell would be
+            // 150–200 views, and a Canvas costs far more RAM (see PlotView).
+            ZStack {
+                ForEach(parts) { part in
+                    let cells = MemoryMapCells(cells: part.cells, rows: layout.rows, column: column,
+                                               cellHeight: cellHeight, gap: gap, radius: cellRadius,
+                                               inset: part.slice.isEmpty ? 0.5 : 0)
+                    Group {
+                        if part.slice.isEmpty {
+                            cells.stroke(MemoryColors.freeOutline, lineWidth: 1)
+                        } else {
+                            cells.fill(part.slice.color)
+                        }
                     }
-                    index += count
-                    context.opacity = highlighted == nil || highlighted == slice.id ? 1 : 0.22
-                    if slice.isEmpty {
-                        context.stroke(path, with: .color(MemoryColors.freeOutline), lineWidth: 1)
-                    } else {
-                        context.fill(path, with: .color(slice.color))
-                    }
+                    .opacity(highlighted == nil || highlighted == part.id ? 1 : 0.22)
                 }
             }
+            .contentShape(Rectangle())
             .onContinuousHover { phase in
                 guard let onHover else { return }
                 switch phase {
@@ -62,9 +58,47 @@ struct MemoryMapView: View {
         .accessibilityValue(Text(verbatim: slices.map { "\($0.name) \(ByteFormatter.format($0.bytes))" }.joined(separator: ", ")))
     }
 
+    private struct Part: Identifiable {
+        var id: String { slice.id }
+        let slice: MemorySlice
+        let cells: Range<Int>
+    }
+
+    /// The slices that have cells, with the numbers of theirs.
+    private var parts: [Part] {
+        var next = 0
+        return zip(slices, layout.counts).compactMap { slice, count in
+            guard count > 0 else { return nil }
+            defer { next += count }
+            return Part(slice: slice, cells: next..<(next + count))
+        }
+    }
+
     private func columnWidth(in width: CGFloat) -> CGFloat {
         let columns = CGFloat(max(layout.columns, 1))
         return max(1, (width - gap * (columns - 1)) / columns)
+    }
+}
+
+/// Some of the map's cells. They are numbered down each column, then across.
+private struct MemoryMapCells: Shape {
+    let cells: Range<Int>
+    let rows: Int
+    let column: CGFloat
+    let cellHeight: CGFloat
+    let gap: CGFloat
+    let radius: CGFloat
+    let inset: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for cell in cells {
+            let frame = CGRect(x: rect.minX + CGFloat(cell / rows) * (column + gap),
+                               y: rect.minY + CGFloat(cell % rows) * (cellHeight + gap),
+                               width: column, height: cellHeight).insetBy(dx: inset, dy: inset)
+            path.addRoundedRect(in: frame, cornerSize: CGSize(width: radius, height: radius), style: .continuous)
+        }
+        return path
     }
 }
 

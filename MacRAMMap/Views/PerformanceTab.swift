@@ -11,7 +11,6 @@
 //
 
 import SwiftUI
-import Charts
 import AppKit
 
 struct PerformanceTab: View {
@@ -383,92 +382,68 @@ private struct HistoryCard: View {
     }
 
     private static let gib = 1_073_741_824.0
+    private static let labelWidth: CGFloat = 44
 
     private func ramChart(_ bins: [HistoryBin], domain: ClosedRange<Date>) -> some View {
         let totalGB = Double(viewModel.totalPhysicalMemory) / Self.gib
         let maxSwapGB = (bins.map(\.swapBytes).max().map { Double($0) / Self.gib }) ?? 0
         let pressured = bins.filter { $0.pressure == .warning || $0.pressure == .critical }
+        let top = max(totalGB, maxSwapGB, 1)
+        let ticks = PlotScale.ticks(upTo: top, count: 4)
+        let decimals = PlotScale.decimals(for: ticks.count > 1 ? ticks[1] : 1)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 14) {
                 Text("RAM và swap").font(.caption.weight(.semibold))
-                legend(String(localized: "RAM đang dùng"), MemoryColors.appMemory)
-                legend("Swap", MemoryColors.swap)
-                legend(String(localized: "Áp lực Cảnh báo / Nghiêm trọng"), .orange.opacity(0.5))
+                PlotLegend(title: String(localized: "RAM đang dùng"), color: MemoryColors.appMemory)
+                PlotLegend(title: "Swap", color: MemoryColors.swap)
+                PlotLegend(title: String(localized: "Áp lực Cảnh báo / Nghiêm trọng"), color: .orange.opacity(0.5))
             }
-            Chart {
-                ForEach(pressured) { bin in
-                    RectangleMark(xStart: .value(String(localized: "Từ"), bin.start), xEnd: .value(String(localized: "Đến"), bin.end))
-                        .foregroundStyle((bin.pressure == .critical ? Color.red : Color.orange).opacity(0.16))
-                }
-                ForEach(bins) { bin in
-                    AreaMark(x: .value(String(localized: "Giờ"), bin.middle),
-                             y: .value("GB", Double(bin.usedBytes) / Self.gib),
-                             series: .value(String(localized: "Đoạn"), "ram-\(bin.segment)"),
-                             stacking: .unstacked)
-                        .foregroundStyle(MemoryColors.appMemory.opacity(0.25))
-                    LineMark(x: .value(String(localized: "Giờ"), bin.middle),
-                             y: .value("GB", Double(bin.usedBytes) / Self.gib),
-                             series: .value(String(localized: "Đoạn"), "ram-line-\(bin.segment)"))
-                        .foregroundStyle(MemoryColors.appMemory)
-                    LineMark(x: .value(String(localized: "Giờ"), bin.middle),
-                             y: .value("GB", Double(bin.swapBytes) / Self.gib),
-                             series: .value(String(localized: "Đoạn"), "swap-\(bin.segment)"))
-                        .foregroundStyle(MemoryColors.swap)
-                }
-            }
-            .chartXScale(domain: domain)
-            .chartYScale(domain: 0...max(totalGB, maxSwapGB, 1))
-            .chartXAxis { timeAxis(domain) }
-            .chartYAxisLabel("GB")
-            .frame(height: 170)
+            PlotView(
+                title: String(localized: "RAM và swap"),
+                lines: [
+                    PlotLine(id: "ram", color: MemoryColors.appMemory,
+                             runs: bins.plotRuns(in: domain) { Double($0.usedBytes) / Self.gib / top }, fillOpacity: 0.2),
+                    PlotLine(id: "swap", color: MemoryColors.swap,
+                             runs: bins.plotRuns(in: domain) { Double($0.swapBytes) / Self.gib / top }),
+                ],
+                bands: pressured.enumerated().map { index, bin in
+                    PlotBand(id: index, start: domain.position(of: bin.start), end: domain.position(of: bin.end),
+                             color: (bin.pressure == .critical ? Color.red : Color.orange).opacity(0.16))
+                },
+                xTicks: timeTicks(domain),
+                yTicks: ticks.map {
+                    PlotTick(position: $0 / top, label: "\(ByteFormatter.number($0, decimals: decimals)) GB")
+                },
+                height: 170,
+                labelWidth: Self.labelWidth
+            )
         }
     }
 
     private func cpuChart(_ bins: [HistoryBin], domain: ClosedRange<Date>) -> some View {
-        let points = bins.filter { $0.cpuLoad != nil }
-        return VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 14) {
                 Text("CPU cả máy").font(.caption.weight(.semibold))
-                legend(String(localized: "Trung bình mỗi \(range.slotTitle)"), MemoryColors.cpu)
+                PlotLegend(title: String(localized: "Trung bình mỗi \(range.slotTitle)"), color: MemoryColors.cpu)
             }
-            Chart(points) { bin in
-                AreaMark(x: .value(String(localized: "Giờ"), bin.middle),
-                         y: .value("%", (bin.cpuLoad ?? 0) * 100),
-                         series: .value(String(localized: "Đoạn"), "cpu-\(bin.segment)"),
-                         stacking: .unstacked)
-                    .foregroundStyle(MemoryColors.cpu.opacity(0.3))
-                LineMark(x: .value(String(localized: "Giờ"), bin.middle),
-                         y: .value("%", (bin.cpuLoad ?? 0) * 100),
-                         series: .value(String(localized: "Đoạn"), "cpu-line-\(bin.segment)"))
-                    .foregroundStyle(MemoryColors.cpu)
-            }
-            .chartXScale(domain: domain)
-            .chartYScale(domain: 0...100)
-            .chartXAxis { timeAxis(domain) }
-            .chartYAxisLabel("%")
-            .frame(height: 110)
+            PlotView(
+                title: String(localized: "CPU cả máy"),
+                lines: [PlotLine(id: "cpu", color: MemoryColors.cpu,
+                                 runs: bins.plotRuns(in: domain, value: \.cpuLoad), fillOpacity: 0.22)],
+                xTicks: timeTicks(domain),
+                yTicks: [0, 50, 100].map { PlotTick(position: $0 / 100, label: "\(Int($0))%") },
+                height: 110,
+                labelWidth: Self.labelWidth
+            )
         }
     }
 
     /// A label every 15 minutes, hour, 3 hours or day depending on the range.
-    private func timeAxis(_ domain: ClosedRange<Date>) -> some AxisContent {
-        AxisMarks(values: range.axisMarks(in: domain)) { mark in
-            AxisGridLine()
-            if range == .week {
-                AxisValueLabel {
-                    if let date = mark.as(Date.self) { Text(verbatim: DisplayFormat.dayAndMonth(date)) }
-                }
-            } else {
-                AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-            }
-        }
-    }
-
-    private func legend(_ title: String, _ color: Color) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 2.5).fill(color).frame(width: 9, height: 9)
-            Text(verbatim: title).font(.caption2).foregroundStyle(.secondary)
+    private func timeTicks(_ domain: ClosedRange<Date>) -> [PlotTick] {
+        range.axisMarks(in: domain).map {
+            PlotTick(position: domain.position(of: $0),
+                     label: range == .week ? DisplayFormat.dayAndMonth($0) : DisplayFormat.hourMinute($0))
         }
     }
 }

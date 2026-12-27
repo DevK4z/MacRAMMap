@@ -12,6 +12,22 @@ import AppKit
 /// Receives .macrammap files opened from Finder.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Taking over from a copy hidden from the Dock. Done already (see
+        // BackgroundRelaunch.hideDockIcon), unless macOS did not allow it.
+        if BackgroundRelaunch.isResumed, UserDefaults.standard.bool(forKey: MemoryMonitorViewModel.hideDockIconKey) {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    /// The Dock icon was clicked, or the app opened again. SwiftUI would
+    /// bring the main window back, but not in a copy that started without it.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows, MemoryMonitorViewModel.mainWindow?.isMiniaturized != true else { return true }
+        NotificationCenter.default.post(name: .actionShowMainWindow, object: nil)
+        return false
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         let snapshots = urls.filter { $0.pathExtension.lowercased() == "macrammap" }
         guard !snapshots.isEmpty else { return }
@@ -20,6 +36,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum Launcher {
+    @MainActor
+    static func main() {
+        // Before anything of AppKit runs: a copy meant to take over from
+        // another one waits here until that one has quit.
+        let hidesDockIcon = UserDefaults.standard.bool(forKey: MemoryMonitorViewModel.hideDockIconKey)
+        guard BackgroundRelaunch.takeOver(hidingDockIcon: hidesDockIcon) else { return }
+        MacRAMMapApp.main()
+    }
+}
+
 struct MacRAMMapApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
@@ -29,10 +56,11 @@ struct MacRAMMapApp: App {
 
     var body: some Scene {
         Window("MacRAMMap", id: "main") {
-            ContentView(viewModel: viewModel)
+            ContentView(viewModel: viewModel, initialScreen: viewModel.currentScreen)
                 .frame(minWidth: 960, minHeight: 640)
         }
         .defaultSize(width: 1280, height: 820)
+        .opensAtLaunch(!BackgroundRelaunch.isResumed)
         .commands {
             // ── App menu ───────────────────────────────────────────────────
             CommandGroup(after: .appInfo) {
@@ -102,5 +130,16 @@ struct MacRAMMapApp: App {
             MenuBarLabel(viewModel: viewModel)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private extension Scene {
+    /// Before macOS 15 it always does.
+    func opensAtLaunch(_ opens: Bool) -> some Scene {
+        if #available(macOS 15.0, *) {
+            return defaultLaunchBehavior(opens ? .automatic : .suppressed)
+        } else {
+            return self
+        }
     }
 }

@@ -219,7 +219,7 @@ final class UpdateController {
     private(set) var lastCheck: Date?
     private(set) var skippedVersion: String?
     /// "Để sau": hides the banner until the app is opened again.
-    private var isPostponed = false
+    var isPostponed = false
     /// The sheet in the main window.
     var isSheetShown = false
 

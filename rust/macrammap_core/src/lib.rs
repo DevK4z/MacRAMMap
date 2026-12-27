@@ -339,6 +339,34 @@ pub unsafe extern "C" fn mrm_rs_insights_free(store: *mut MrmInsightsStore) {
     }
 }
 
+/// Everything the store holds, for the copy of the app that takes over. Free
+/// with `mrm_rs_free_bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_encode(store: *const MrmInsightsStore) -> MrmByteBuffer {
+    csv::into_ffi_bytes(store.as_ref().map(MrmInsightsStore::encode_state).unwrap_or_default())
+}
+
+/// Replaces the store's contents with what `mrm_rs_insights_encode` wrote.
+/// `false`, leaving the store as it was, for anything else.
+#[no_mangle]
+pub unsafe extern "C" fn mrm_rs_insights_restore(
+    store: *mut MrmInsightsStore,
+    bytes: *const u8,
+    len: usize,
+) -> bool {
+    let Some(store) = store.as_mut() else { return false };
+    if bytes.is_null() {
+        return false;
+    }
+    match MrmInsightsStore::decode_state(std::slice::from_raw_parts(bytes, len)) {
+        Some(saved) => {
+            *store = saved;
+            true
+        }
+        None => false,
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mrm_rs_insights_shrink(store: *mut MrmInsightsStore) {
     if !store.is_null() {
@@ -756,6 +784,76 @@ mod tests {
         assert_eq!(bins[0].swap_bytes, 3 * gib);
         assert_eq!(bins[0].pressure, 2);
         assert_eq!(bins[1].used_bytes, 8 * gib);
+    }
+
+    #[test]
+    fn insights_state_survives_a_handover() {
+        let mib = 1024 * 1024u64;
+        let mut store = MrmInsightsStore::new();
+        // More samples than a ring keeps, so it has wrapped around.
+        for minute in 0..100u64 {
+            let now = 1_000.0 + minute as f64 * 60.0;
+            let (grown, app) = ((500 + minute * 10) * mib, (700 + minute) * mib);
+            store.record_footprints(now, &[7, 8], &[grown, 90 * mib], &["Leaky", "Ứng dụng"]);
+            store.record_group_footprints(now, &["/Applications/A.app"], &[app]);
+        }
+        store.record_cpu(7_000.0, &[8, 7], &[0, 0]);
+        store.record_cpu(7_100.0, &[7, 8], &[50_000_000_000, 1_000_000_000]);
+
+        let bytes = store.encode_state();
+        let mut copy = MrmInsightsStore::decode_state(&bytes).expect("reads its own state");
+        let points = |s: &MrmInsightsStore| unsafe {
+            let list = s.pid_history_points(7);
+            let all: Vec<(f64, u64)> = std::slice::from_raw_parts(list.points, list.count)
+                .iter()
+                .map(|p| (p.time_ref_secs, p.bytes))
+                .collect();
+            insights::free_footprint_points(list);
+            all
+        };
+        assert_eq!(points(&store).len(), 90);
+        assert_eq!(points(&store), points(&copy));
+        assert_eq!(copy.avg_cpu_for_pids(&[7], 90.0), Some(50.0));
+        let leaks = copy.detect_all_leaks(10, 600.0, 300 * mib, 1.5, 0.8, 0.95);
+        assert_eq!(leaks.count, 1);
+        unsafe { insights::free_leak_list(leaks) };
+
+        // It goes on recording where the old one stopped.
+        copy.record_footprints(7_060.0, &[7, 8], &[1_600 * mib, 90 * mib], &["Leaky", "Ứng dụng"]);
+        assert_eq!(points(&copy).len(), 90);
+        assert_eq!(points(&copy).last(), Some(&(7_060.0, 1_600 * mib)));
+
+        // Cut short anywhere, or with something after it: refused, no crash.
+        for cut in 0..bytes.len() {
+            assert!(MrmInsightsStore::decode_state(&bytes[..cut]).is_none());
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert!(MrmInsightsStore::decode_state(&longer).is_none());
+        // Damaged counts must not ask for huge buffers either.
+        for at in 0..bytes.len().min(400) {
+            let mut bad = bytes.clone();
+            bad[at] = 0xFF;
+            let _ = MrmInsightsStore::decode_state(&bad);
+        }
+        assert!(MrmInsightsStore::decode_state(&MrmInsightsStore::new().encode_state()).is_some());
+    }
+
+    #[test]
+    fn short_insight_rings_keep_growing_after_a_handover() {
+        let mut store = MrmInsightsStore::new();
+        for round in 0..100u64 {
+            let now = round as f64 * 60.0;
+            store.record_footprints(now, &[1], &[(round + 1) << 20], &["a"]);
+            // Handed over after every sample: each ring length is restored.
+            store = MrmInsightsStore::decode_state(&store.encode_state()).unwrap();
+            let list = store.pid_history_points(1);
+            assert_eq!(list.count, (round as usize + 1).min(90));
+            unsafe {
+                assert_eq!((*list.points.add(list.count - 1)).bytes, (round + 1) << 20);
+                insights::free_footprint_points(list);
+            }
+        }
     }
 
     #[test]

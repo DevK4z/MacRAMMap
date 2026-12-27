@@ -7,6 +7,7 @@
 //  minimised or even closed, so live data is only pushed to visible ones.
 //  It can also report when the window is closed and shown again, so the
 //  main window drops its pages (and their memory) while closed.
+//  Every window holding one is also left out of AppKit's window pictures.
 //
 
 import SwiftUI
@@ -59,6 +60,10 @@ struct WindowVisibilityReader: NSViewRepresentable {
                 report(false)
                 return
             }
+            // AppKit takes a picture of the whole window, for when the Mac
+            // restarts, and keeps it: 16 MB for the main window. Without it
+            // the window still comes back where it was.
+            window.disableSnapshotRestoration()
             let names: [Notification.Name] = [
                 NSWindow.didChangeOcclusionStateNotification,
                 NSWindow.didMiniaturizeNotification,

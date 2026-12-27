@@ -69,7 +69,7 @@ struct StatusNotice: Equatable {
 }
 
 /// Which rows the Ứng dụng screen lists.
-enum AppFilter: CaseIterable {
+enum AppFilter: String, CaseIterable {
     case all
     /// Open but not used: the quit suggestions.
     case idle
@@ -260,6 +260,9 @@ final class MemoryMonitorViewModel {
     /// Screen the main window should switch to (a notification was clicked).
     /// ContentView applies it and sets it back to nil.
     var requestedScreen: ContentView.Screen?
+    /// The screen the main window shows, to come back to when it is built
+    /// again by the copy that took over (see BackgroundRelaunch).
+    @ObservationIgnored var currentScreen = ContentView.Screen.overview
     var quitSuggestions: [QuitSuggestion] = [] {
         didSet {
             idlePIDs = Set(quitSuggestions.flatMap { [$0.group.pid] + $0.group.memberPIDs })
@@ -289,9 +292,10 @@ final class MemoryMonitorViewModel {
     /// false while the main window is closed. SwiftUI keeps a closed
     /// window's whole view tree, so ContentView drops its pages then and
     /// builds them again when the window is shown.
-    private(set) var isMainWindowOpen = true
+    private(set) var isMainWindowOpen = !BackgroundRelaunch.isResumed
 
     func setMainWindowOpen(_ open: Bool) {
+        if open { windowOpened() }
         guard open != isMainWindowOpen else { return }
         isMainWindowOpen = open
         applyActivationPolicy()
@@ -325,6 +329,77 @@ final class MemoryMonitorViewModel {
         Task { await collector.shrink() }
         scheduleMemoryTrim(after: 1.5)
     }
+
+    // ── Fresh Copy ─────────────────────────────────────────────────────────
+    /// Times a fresh copy may still be started. 0 until a window was open:
+    /// closing it does not give back what SwiftUI and AppKit loaded for it.
+    /// More than one, because the user may open something just then.
+    @ObservationIgnored private var relaunchTries = BackgroundRelaunch.isResumed ? 0 : 3
+    /// Ticks of the background monitor since nothing of the app is on screen.
+    @ObservationIgnored private var idleTicks = 0
+    private let relaunchAfterTicks = 6                      // ~30 s
+    private let relaunchMinFootprint: UInt64 = 32 << 20     // a fresh copy needs about 22 MB
+
+    /// The main window or Cài đặt was opened.
+    func windowOpened() {
+        relaunchTries = 3
+        idleTicks = 0
+    }
+
+    /// Nothing of the app is on screen or running, and the user is in
+    /// another app: nobody notices a fresh copy taking over.
+    private var canBeReplaced: Bool {
+        !isMainWindowOpen && !isAnyUIVisible && !NSApp.isActive
+            && !isCleaning && restartingPIDs.isEmpty && updates.status != .checking
+            // Windows that take the keyboard: not the menu bar icon, tooltips
+            // or what the input method shows.
+            && !NSApp.windows.contains { $0.isVisible && $0.canBecomeKey && !$0.className.contains("StatusBar") }
+    }
+
+    /// Hands over to a fresh copy without a window (see BackgroundRelaunch)
+    /// once the window has been closed for a while.
+    private func relaunchIfIdle() {
+        guard #available(macOS 15.0, *), relaunchTries > 0, canBeReplaced else {
+            idleTicks = 0
+            return
+        }
+        idleTicks += 1
+        guard idleTicks >= relaunchAfterTicks else { return }
+        idleTicks = 0
+        guard BackgroundRelaunch.ownFootprint() >= relaunchMinFootprint else {
+            relaunchTries = 0
+            return
+        }
+        relaunchTries -= 1
+        BackgroundRelaunch.start(
+            isIdle: { [weak self] in self?.canBeReplaced ?? false },
+            state: { [weak self] in self?.handover() ?? [:] }
+        )
+    }
+
+    private func handover() -> HandoverState {
+        [
+            "insights": insights.handover(),
+            "alerts": alertNotifier.handover(),
+            "updates": ["postponed": updates.isPostponed],
+            "window": ["screen": currentScreen.rawValue, "filter": appFilter.rawValue, "search": processSearchText],
+        ]
+    }
+
+    private func resume(from state: HandoverState) {
+        if let saved = state["insights"] { insights.resume(from: saved) }
+        if let saved = state["alerts"] { alertNotifier.resume(from: saved) }
+        updates.isPostponed = state["updates"]?["postponed"] as? Bool ?? false
+        if let window = state["window"] as? [String: String] {
+            currentScreen = window["screen"].flatMap(ContentView.Screen.init(rawValue:)) ?? .overview
+            appFilter = window["filter"].flatMap(AppFilter.init(rawValue:)) ?? .all
+            processSearchText = window["search"] ?? ""
+        }
+    }
+
+    /// Opens the main window where there is none yet. Set by the menu bar
+    /// icon, the only view that is always there.
+    @ObservationIgnored var openMainWindow: (() -> Void)?
 
     /// Cài đặt → "Ẩn khỏi Dock khi đóng cửa sổ chính": with the window
     /// closed the app lives only in the menu bar. Saved in UserDefaults.
@@ -369,6 +444,19 @@ final class MemoryMonitorViewModel {
     /// A clean the user asked for while RAM is not under pressure; ContentView
     /// asks for confirmation before running it.
     var pendingCleanAction: MemoryCleanAction?
+
+    /// true once the user allowed cleaning without a password (CleanPermission).
+    private(set) var cleansWithoutPassword = CleanPermission.system.isGranted
+    private(set) var isChangingCleanPermission = false
+    private(set) var cleanPermissionError: String?
+    @ObservationIgnored private var isOfferingCleanPermission = false
+    /// UserDefaults key: the user chose to type the password every time.
+    private static let cleanAsksPasswordKey = "cleanAsksPassword"
+
+    /// The pressure level before a clean that simulates a shortage of RAM,
+    /// while it runs. What macOS reports meanwhile is not real: it would put
+    /// a false warning in the history and send a false alert.
+    @ObservationIgnored private var levelBeforeClean: MemoryPressureLevel?
 
     // ── Performance ────────────────────────────────────────────────────────
     /// Whole-machine CPU load between the last two snapshots, for the views.
@@ -500,6 +588,7 @@ final class MemoryMonitorViewModel {
         alertNotifier.onResponse = { [weak self] response in self?.handleNotificationResponse(response) }
         ignoredKeySet = Set(ignoredApps.map(\.key))
         insights.ignoredKeys = ignoredKeySet
+        resume(from: BackgroundRelaunch.takeState())
         hotkey.onPress = { [unowned self] in self.hotkeyPressed() }
         applyHotkey()
         startBackgroundMonitor()
@@ -545,25 +634,105 @@ final class MemoryMonitorViewModel {
     func cleanMemory(_ action: MemoryCleanAction) {
         guard !isCleaning else { return }
         pendingCleanAction = nil
+        refreshCleanPermission()
+        if cleansWithoutPassword {
+            run(action, access: .granted)
+        } else if UserDefaults.standard.bool(forKey: Self.cleanAsksPasswordKey) {
+            run(action, access: .passwordOnce)
+        } else {
+            offerCleanPermission(for: action)
+        }
+    }
+
+    private func run(_ action: MemoryCleanAction, access: CleanPermission.Access) {
+        guard !isCleaning else { return }
         isCleaning = true
+        levelBeforeClean = action.simulatesPressure ? livePressureLevel : nil
         lastError = nil
         statusMessage = String(localized: "Đang chạy: \(action.title)…")
 
         Task {
             do {
-                let result = try await MemoryCleaner.execute(action)
+                let result = try await MemoryCleaner.execute(action, access: access)
+                self.cleanEnded()
                 self.lastCleanResult = result
-                self.isCleaning = false
-                self.statusMessage = ""   // the result banner says it all
+                if access == .passwordAndRemember, !self.cleansWithoutPassword {
+                    // Do not offer again what this Mac does not take.
+                    UserDefaults.standard.set(true, forKey: Self.cleanAsksPasswordKey)
+                    self.statusMessage = MemoryCleanError.permissionNotSaved.localizedDescription
+                } else {
+                    self.statusMessage = ""   // the result banner says it all
+                }
                 self.refreshAll()
             } catch MemoryCleanError.cancelledByUser {
-                self.isCleaning = false
+                self.cleanEnded()
                 self.statusMessage = String(localized: "Đã huỷ dọn RAM")
             } catch {
-                self.isCleaning = false
+                self.cleanEnded()
                 self.lastError = error.localizedDescription
-                self.statusMessage = String(localized: "Dọn RAM thất bại: \(error.localizedDescription)")
+                self.statusMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func cleanEnded() {
+        isCleaning = false
+        levelBeforeClean = nil
+        refreshCleanPermission()
+    }
+
+    /// The first clean asks once whether macOS should want the password every
+    /// time. Not from inside the click: the alert it came from closes first.
+    private func offerCleanPermission(for action: MemoryCleanAction) {
+        guard !isOfferingCleanPermission else { return }
+        isOfferingCleanPermission = true
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated {
+                let alert = NSAlert()
+                alert.messageText = String(localized: "Dọn RAM mà không cần nhập mật khẩu?")
+                alert.informativeText = String(localized: "macOS chỉ cho quản trị viên dọn RAM nên lần nào cũng hỏi mật khẩu. Nếu cho phép, bạn nhập mật khẩu thêm một lần, từ lần sau MacRAMMap dọn ngay.\n\nKhi đó mọi chương trình trong tài khoản của bạn chạy được các lệnh dọn RAM của macOS mà không bị hỏi, ngoài ra không thêm quyền nào. Đổi lại lúc nào cũng được trong Cài đặt → Nâng cao.")
+                alert.addButton(withTitle: String(localized: "Cho phép"))
+                alert.addButton(withTitle: String(localized: "Vẫn hỏi mật khẩu"))
+                alert.addButton(withTitle: String(localized: "Huỷ")).keyEquivalent = "\u{1b}"
+                NSApp.activate(ignoringOtherApps: true)
+                let answer = alert.runModal()
+                self.isOfferingCleanPermission = false
+                switch answer {
+                case .alertFirstButtonReturn:
+                    self.run(action, access: .passwordAndRemember)
+                case .alertSecondButtonReturn:
+                    UserDefaults.standard.set(true, forKey: Self.cleanAsksPasswordKey)
+                    self.run(action, access: .passwordOnce)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// The rule is a file: it may have been removed by hand meanwhile.
+    func refreshCleanPermission() {
+        let isGranted = CleanPermission.system.isGranted
+        if cleansWithoutPassword != isGranted { cleansWithoutPassword = isGranted }
+    }
+
+    /// Cài đặt → "Dọn RAM không cần nhập mật khẩu". Turning it on asks for the
+    /// password; turning it off does not.
+    func setCleansWithoutPassword(_ allowed: Bool) {
+        guard !isChangingCleanPermission, !isCleaning else { return }
+        isChangingCleanPermission = true
+        cleanPermissionError = nil
+        Task {
+            do {
+                try await MemoryCleaner.setPermission(allowed)
+                UserDefaults.standard.set(!allowed, forKey: Self.cleanAsksPasswordKey)
+            } catch MemoryCleanError.cancelledByUser {
+                // Nothing changed: the switch goes back by itself.
+            } catch {
+                self.cleanPermissionError = error.localizedDescription
+            }
+            self.refreshCleanPermission()
+            self.isChangingCleanPermission = false
         }
     }
 
@@ -1175,6 +1344,11 @@ final class MemoryMonitorViewModel {
         }
     }
 
+    /// nil until it is first opened in a copy that started without it.
+    static var mainWindow: NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
+    }
+
     /// Brings the main window up (opening it again if it was closed),
     /// optionally on a given screen with an app selected.
     func showMainWindow(screen: ContentView.Screen? = nil, selecting pid: Int32? = nil) {
@@ -1187,9 +1361,12 @@ final class MemoryMonitorViewModel {
         if let screen { requestedScreen = screen }
         setMainWindowOpen(true)
         NSApp.activate(ignoringOtherApps: true)
-        // SwiftUI keeps the closed window around; show that one.
-        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?
-            .makeKeyAndOrderFront(nil)
+        // SwiftUI keeps a closed window around; show that one.
+        if let window = Self.mainWindow {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openMainWindow?()
+        }
     }
 
     /// "Kiểm tra cập nhật…" in the app menu: shows the answer either way.
@@ -1222,8 +1399,9 @@ final class MemoryMonitorViewModel {
         Task {
             do {
                 let payload = try await collector.collectSystemAndProcesses(includeProcesses: includeProcesses)
-                applySystemSnapshot(payload.snapshot)
-                acceptLiveSnapshot(payload.snapshot)
+                let snapshot = withRealPressure(payload.snapshot)
+                applySystemSnapshot(snapshot)
+                acceptLiveSnapshot(snapshot)
                 self.lastRefresh = payload.snapshot.timestamp
                 if self.lastError != nil { self.lastError = nil }
                 if includeProcesses {
@@ -1254,6 +1432,7 @@ final class MemoryMonitorViewModel {
     ///   • every 2 min — startup disk free space.
     ///   • every minute — give memory the app freed back to macOS.
     ///   • once a day — look for an update, if turned on in Settings.
+    /// It also hands over to a fresh copy some time after the window closed.
     private func startBackgroundMonitor() {
         backgroundMonitorTask?.cancel()
         backgroundMonitorTask = Task { [weak self] in
@@ -1275,7 +1454,7 @@ final class MemoryMonitorViewModel {
                         snapshot = recent
                     } else {
                         let payload = try await self.collector.collectSystemAndProcesses(includeProcesses: wantProcesses)
-                        snapshot = payload.snapshot
+                        snapshot = self.withRealPressure(payload.snapshot)
                         if wantProcesses {
                             autoreleasepool {
                                 self.lastProcessCollection = payload.snapshot.timestamp
@@ -1284,7 +1463,7 @@ final class MemoryMonitorViewModel {
                                                     at: payload.snapshot.timestamp)
                             }
                         }
-                        self.acceptLiveSnapshot(payload.snapshot)
+                        self.acceptLiveSnapshot(snapshot)
                     }
                     autoreleasepool {
                         self.alertNotifier.evaluate(
@@ -1305,11 +1484,11 @@ final class MemoryMonitorViewModel {
                 // Every 10 minutes, starting a minute after launch: is a day over?
                 if tick % 120 == 12 { self.updates.checkIfDue() }
                 if tick % 12 == 4 {
-                    // 20 s after launch, then every minute: AppKit frees a
-                    // 16 MB full-window bitmap now and then, which malloc
-                    // would otherwise keep (a few ms each time).
+                    // 20 s after launch, then every minute (a few ms each
+                    // time): malloc would otherwise keep what was freed.
                     self.scheduleMemoryTrim(after: 0)
                 }
+                self.relaunchIfIdle()
                 tick += 1
                 // The tolerance lets macOS run this together with other
                 // timers instead of waking the CPU just for us.
@@ -1352,6 +1531,14 @@ final class MemoryMonitorViewModel {
         }
         insightsVersion &+= 1
         publishLatestToUI()
+    }
+
+    /// See `levelBeforeClean`.
+    private func withRealPressure(_ snapshot: SystemMemorySnapshot) -> SystemMemorySnapshot {
+        guard let levelBeforeClean else { return snapshot }
+        var real = snapshot
+        real.pressureLevel = levelBeforeClean
+        return real
     }
 
     // MARK: - Publishing to the Views
@@ -1495,7 +1682,7 @@ final class MemoryMonitorViewModel {
         } else {
             Task {
                 if let fresh = try? await collector.collectSystemOnly() {
-                    acceptLiveSnapshot(fresh)
+                    acceptLiveSnapshot(withRealPressure(fresh))
                 }
             }
         }
@@ -1580,20 +1767,23 @@ final class MemoryMonitorViewModel {
 
             do {
                 guard let self else { return }
-                if self.livePressureLevel != mapped {
-                    self.livePressureLevel = mapped
-                    self.updateMenuBarStatus()
-                }
-                self.pressureEvents.insert(
-                    PressureEvent(
-                        timestamp: Date(),
-                        level: mapped,
-                        source: "DISPATCH_SOURCE_TYPE_MEMORYPRESSURE"
-                    ),
-                    at: 0
-                )
-                if self.pressureEvents.count > 100 {
-                    self.pressureEvents.removeLast(self.pressureEvents.count - 100)
+                // Not while a clean simulates a shortage (see levelBeforeClean).
+                if self.levelBeforeClean == nil {
+                    if self.livePressureLevel != mapped {
+                        self.livePressureLevel = mapped
+                        self.updateMenuBarStatus()
+                    }
+                    self.pressureEvents.insert(
+                        PressureEvent(
+                            timestamp: Date(),
+                            level: mapped,
+                            source: "DISPATCH_SOURCE_TYPE_MEMORYPRESSURE"
+                        ),
+                        at: 0
+                    )
+                    if self.pressureEvents.count > 100 {
+                        self.pressureEvents.removeLast(self.pressureEvents.count - 100)
+                    }
                 }
                 // Under system memory pressure, trim our own caches at once so
                 // the monitor itself stays as small as possible.
@@ -1624,6 +1814,7 @@ final class MemoryMonitorViewModel {
             (.actionOpenSnapshot,             { $0.openSnapshotForComparison() }),
             (.actionExportCSV,                { $0.exportProcessesCSV() }),
             (.actionQuitBackgroundApps,       { $0.showMainWindow(); $0.requestQuitBackgroundApps() }),
+            (.actionShowMainWindow,           { $0.showMainWindow() }),
             (.actionCheckForUpdates,          { $0.checkForUpdates() })
         ]
 

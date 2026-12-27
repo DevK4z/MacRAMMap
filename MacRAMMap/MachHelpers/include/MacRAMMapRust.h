@@ -301,6 +301,13 @@ MrmHistoryBinList mrm_rs_history_bins(const MrmHistorySample *samples,
 
 void mrm_rs_free_history_bins(MrmHistoryBinList list);
 
+/// Bytes owned by the core. Free with `mrm_rs_free_bytes`.
+typedef struct {
+    const uint8_t *data;
+    size_t         len;
+    void          *_opaque;
+} MrmByteBuffer;
+
 // ─── Compact Insights Time-Series Store ──────────────────────────────────────
 
 typedef struct MrmInsightsStore MrmInsightsStore;
@@ -337,6 +344,12 @@ typedef struct {
 MrmInsightsStore *mrm_rs_insights_new(void);
 void mrm_rs_insights_free(MrmInsightsStore *store);
 void mrm_rs_insights_shrink(MrmInsightsStore *store);
+/// Everything the store holds, for the copy of the app that takes over (see
+/// BackgroundRelaunch.swift). Free with mrm_rs_free_bytes.
+MrmByteBuffer mrm_rs_insights_encode(const MrmInsightsStore *store);
+/// Replaces the store's contents with such bytes; false, changing nothing,
+/// for anything else.
+bool mrm_rs_insights_restore(MrmInsightsStore *store, const uint8_t *bytes, size_t len);
 void mrm_rs_insights_forget(MrmInsightsStore *store, const int32_t *pids, size_t count);
 
 void mrm_rs_insights_record_cpu(MrmInsightsStore *store,
@@ -426,12 +439,6 @@ typedef struct {
     double      cpu_percent;
     uint64_t    cpu_time_nanos;
 } MrmCsvProcessInput;
-
-typedef struct {
-    const uint8_t *data;
-    size_t         len;
-    void          *_opaque;
-} MrmByteBuffer;
 
 /// Format processes sorted descending by physical_footprint into an RFC 4180
 /// UTF-8 CSV buffer (optionally prefixed with UTF-8 BOM).

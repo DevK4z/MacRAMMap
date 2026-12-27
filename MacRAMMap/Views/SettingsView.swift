@@ -6,7 +6,8 @@
 //    • Chung      — open at login, Dock icon, language, shortcut, updates
 //    • Thanh menu — what the menu bar shows, picked from samples
 //    • Thông báo  — which ones to send, RAM limits for all or single apps
-//    • Nâng cao   — apps to leave alone, CPU threshold, the 7-day history
+//    • Nâng cao   — cleaning without a password, apps to leave alone, CPU
+//                   threshold, the 7-day history
 //
 
 import SwiftUI
@@ -32,15 +33,33 @@ struct SettingsView: View {
     @AppStorage(MemoryInsightsEngine.cpuHogThresholdKey)
     private var cpuHogThreshold = MemoryInsightsEngine.defaultCPUHogThreshold
 
+    /// false while the window is closed: SwiftUI keeps it, so its content is
+    /// dropped then and built again when it is shown, like the main window's.
+    @State private var isOpen = true
+
     var body: some View {
+        ZStack {
+            if isOpen { tabs }
+        }
+        .frame(width: 620, height: 600)
+        .background(WindowVisibilityReader(onChange: { _ in }, onOpenChange: { open in
+            guard isOpen != open else { return }
+            isOpen = open
+            if open { viewModel.windowOpened() } else { viewModel.scheduleMemoryTrim(after: 1.5) }
+        }))
+    }
+
+    private var tabs: some View {
         TabView {
             generalTab.tabItem { Label("Chung", systemImage: "gearshape") }
             menuBarTab.tabItem { Label("Thanh menu", systemImage: "menubar.rectangle") }
             alertsTab.tabItem { Label("Thông báo", systemImage: "bell") }
             advancedTab.tabItem { Label("Nâng cao", systemImage: "slider.horizontal.3") }
         }
-        .frame(width: 620, height: 600)
-        .onAppear { loginStatus = SMAppService.mainApp.status }
+        .onAppear {
+            loginStatus = SMAppService.mainApp.status
+            viewModel.refreshCleanPermission()
+        }
     }
 
     // MARK: - Chung
@@ -226,6 +245,23 @@ struct SettingsView: View {
 
     private var advancedTab: some View {
         Form {
+            Section {
+                Toggle("Dọn RAM không cần nhập mật khẩu", isOn: Binding(
+                    get: { viewModel.cleansWithoutPassword },
+                    set: { viewModel.setCleansWithoutPassword($0) }
+                ))
+                .disabled(viewModel.isChangingCleanPermission || viewModel.isCleaning)
+                if let error = viewModel.cleanPermissionError {
+                    Text(verbatim: error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text("Dọn RAM")
+            } footer: {
+                footnote("macOS chỉ cho quản trị viên dọn RAM. Bật lên thì bạn nhập mật khẩu một lần; sau đó tài khoản này chạy được đúng các lệnh dọn RAM của macOS mà không bị hỏi, không thêm quyền nào khác. Tắt đi là xoá quyền này.")
+            }
+
             Section {
                 if viewModel.ignoredApps.isEmpty {
                     Text("Chưa có ứng dụng nào.")
