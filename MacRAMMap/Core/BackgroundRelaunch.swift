@@ -187,9 +187,11 @@ enum BackgroundRelaunch {
             posix_spawn_file_actions_addopen(&files, descriptor, "/dev/null", O_RDWR, 0)
         }
 
-        let arguments = [path, argument + String(getpid())].map { strdup($0) } + [nil]
+        // The types are spelled out for Swift 6.2, which infers others here.
+        let words: [String] = [path, argument + String(getpid())]
+        let arguments: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) } + [nil]
         // Names this process as the job launchd started: not true for the copy.
-        let environment = ProcessInfo.processInfo.environment
+        let environment: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment
             .filter { !$0.key.hasPrefix("XPC_") }
             .map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { (arguments + environment).forEach { free($0) } }
