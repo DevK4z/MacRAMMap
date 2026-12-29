@@ -1,6 +1,6 @@
 cask "macrammap" do
-  version "1.4.0"
-  sha256 "6ff8dc702a293332fa276713e29efe0dd963363d3b1510c0f0114d0b6b702804"
+  version "1.5.0"
+  sha256 "5bcac2969fdc41198abddda9e01dd0b578928cf98611929af30ac57df29c45ac"
 
   url "https://github.com/DevK4z/MacRAMMap/releases/download/v#{version}/MacRAMMap-#{version}-universal.dmg"
   name "MacRAMMap"
