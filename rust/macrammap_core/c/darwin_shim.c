@@ -17,6 +17,7 @@
 #include <mach/task_info.h>
 #include <mach/vm_statistics.h>
 #include <pwd.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -514,6 +515,49 @@ void mrm_shim_release_task(uint32_t task) {
     }
 }
 
+#if defined(__arm64__)
+#define SHARED_BASE SHARED_REGION_BASE_ARM64
+#define SHARED_SIZE SHARED_REGION_SIZE_ARM64
+#else
+#define SHARED_BASE SHARED_REGION_BASE_X86_64
+#define SHARED_SIZE SHARED_REGION_SIZE_X86_64
+#endif
+
+/// Where the part of every address space that holds the system libraries
+/// ends. Asked of the running system: the SDK's size is the one of its own
+/// macOS (6 GiB in 26, 57 GiB in 27), and the app runs on others too.
+static uint64_t shared_region_end(void) {
+    static _Atomic uint64_t known;
+    uint64_t end = atomic_load_explicit(&known, memory_order_relaxed);
+    if (end != 0) {
+        return end;
+    }
+    // A run of submaps without gaps, some pages of which this process has
+    // replaced with its own.
+    mach_vm_address_t next = SHARED_BASE;
+    for (;;) {
+        mach_vm_address_t addr = next;
+        mach_vm_size_t size = 0;
+        natural_t level = 0;
+        vm_region_submap_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+        if (mach_vm_region_recurse(mach_task_self(), &addr, &size, &level,
+                                   (vm_region_recurse_info_t)&info, &count) != KERN_SUCCESS ||
+            addr != next) {
+            break;
+        }
+        next = addr + size;
+        if (info.is_submap) {
+            end = next;
+        }
+    }
+    if (end == 0) {
+        end = SHARED_BASE + SHARED_SIZE;
+    }
+    atomic_store_explicit(&known, end, memory_order_relaxed);
+    return end;
+}
+
 /// The region at or after `address`, `depth` submaps deep. Returns 1, or 0
 /// past the last region.
 int32_t mrm_shim_vm_region(uint32_t task, uint64_t address, uint32_t depth, MrmShimRegion *out) {
@@ -539,12 +583,6 @@ int32_t mrm_shim_vm_region(uint32_t task, uint64_t address, uint32_t depth, MrmS
     out->share_mode = info.share_mode;
     out->external_pager = info.external_pager;
     out->is_submap = info.is_submap ? 1 : 0;
-#if defined(__arm64__)
-    out->in_shared_region = addr >= SHARED_REGION_BASE_ARM64 &&
-                            addr - SHARED_REGION_BASE_ARM64 < SHARED_REGION_SIZE_ARM64;
-#else
-    out->in_shared_region = addr >= SHARED_REGION_BASE_X86_64 &&
-                            addr - SHARED_REGION_BASE_X86_64 < SHARED_REGION_SIZE_X86_64;
-#endif
+    out->in_shared_region = addr >= SHARED_BASE && addr < shared_region_end();
     return 1;
 }

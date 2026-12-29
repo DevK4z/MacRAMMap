@@ -266,6 +266,18 @@ mod tests {
         unsafe { free_map(map) };
     }
 
+    /// Its size comes from the running macOS, not from the SDK of the build:
+    /// everything the kernel maps through a submap belongs to it.
+    #[test]
+    fn the_whole_shared_region_is_the_shared_cache() {
+        let regions = walk(std::process::id() as i32).expect("own task");
+        let mut shared = regions.iter().filter(|r| r.depth > 0).peekable();
+        assert!(shared.peek().is_some());
+        for r in shared {
+            assert_eq!(r.tag, TAG_SHARED_CACHE, "{:#x}, {} bytes", r.address, r.size);
+        }
+    }
+
     #[test]
     fn launchd_is_denied() {
         if unsafe { crate::shim::mrm_shim_geteuid() } == 0 {
